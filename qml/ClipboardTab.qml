@@ -3,7 +3,7 @@ import QtQuick.Controls as QQC
 import org.kde.kirigami as Kirigami
 import "logic.js" as L
 
-// Copy history from ClipboardHistory (or plain objects in tests). Changes go out as signals.
+// Copy history from ClipboardHistory or PlasmaClipboard (or plain objects in tests). Changes go out as signals.
 Item {
     id: tab
 
@@ -18,6 +18,9 @@ Item {
     signal pinRequested(string id, bool on)
     signal removeRequested(string id)
     signal clearRequested()
+    // Plasma's history can only be changed in Plasma's own clipboard popup; this asks for it.
+    property bool readOnly: false
+    signal manageRequested()
 
     readonly property var rows: L.clipRows(items, query, kind)
     readonly property var visibleItems: rows.filter(r => !r.header)
@@ -162,6 +165,8 @@ Item {
                             text: row.modelData.kind === "image"
                                 ? "Image · " + row.modelData.width + " × " + row.modelData.height
                                 : (row.modelData.text || "").replace(/\s+/g, " ")
+                            // Copied text is never markup: it could load an image from the internet.
+                            textFormat: Text.PlainText
                             color: palette.windowText
                             font.pixelSize: 13
                             elide: Text.ElideRight
@@ -242,6 +247,7 @@ Item {
                 anchors.fill: parent
                 anchors.margins: 16
                 text: tab.selected && tab.selected.kind !== "image" ? tab.selected.text : ""
+                textFormat: Text.PlainText
                 color: tab.selected && tab.selected.kind === "link" ? "#7cb8ff" : palette.text
                 font.pixelSize: 14
                 lineHeight: 1.3
@@ -288,6 +294,7 @@ Item {
                 }
                 Pill {
                     objectName: "clipPin"
+                    visible: !tab.readOnly
                     height: 32
                     enabled: tab.selected !== null
                     opacity: enabled ? 1 : 0.4
@@ -297,6 +304,7 @@ Item {
                 }
                 Pill {
                     objectName: "clipDelete"
+                    visible: !tab.readOnly
                     height: 32
                     enabled: tab.selected !== null
                     opacity: enabled ? 1 : 0.4
@@ -306,7 +314,18 @@ Item {
                 }
             }
             Pill {
+                objectName: "clipManage"
+                visible: tab.readOnly
+                anchors.right: parent.right
+                height: 32
+                iconName: "klipper-symbolic"
+                text: "Manage in Plasma"
+                toolTip: "Pin, edit or delete items in Plasma's clipboard"
+                onClicked: tab.manageRequested()
+            }
+            Pill {
                 objectName: "clipClear"
+                visible: !tab.readOnly
                 anchors.right: parent.right
                 height: 32
                 text: "Clear history"

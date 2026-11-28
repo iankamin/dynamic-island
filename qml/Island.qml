@@ -96,7 +96,7 @@ Item {
     signal notificationsLeft()
     property string extraTool: "clipboard"
     // The clipboard and notes tabs need typing; the rest of the time the island never takes the keyboard.
-    readonly property bool wantsKeyboard: open && panelLoader.item !== null && (panelLoader.item.wantsKeyboard || openedByKeyboard)
+    readonly property bool wantsKeyboard: open && panelLoader.item !== null && (panelLoader.item.wantsKeyboard || takesKeyboard)
     property bool systemControls: true
     property bool open: false
     readonly property bool hovered: hover.hovered
@@ -117,6 +117,10 @@ Item {
     // Follows the notch/pill morph, so the gap from the screen edge opens with it.
     readonly property real pillAmount: notch.p
     property bool openOnHover: false
+    // Close the panel when it loses the keyboard focus (Main.qml watches for that) instead of when
+    // the pointer leaves. It takes the focus as it opens, or there would be none to lose.
+    property bool closeOnFocusLost: false
+    readonly property bool takesKeyboard: openedByKeyboard || closeOnFocusLost
     property var quickHidden: []
     // Running jobs as JobsModel.summary gives them: { shown, count, percent }.
     property var jobs: ({ shown: [], count: 0, percent: 0 })
@@ -133,6 +137,21 @@ Item {
     // "glances", "animation" or "nothing".
     property string idleMode: "glances"
     property var glances: ({ events: true, battery: true, time: true, weather: true, updates: false, todo: true })
+    // KDE's current Activity (ActivityWatcher.activity); `activity` above is what the pill itself is showing.
+    property var kdeActivity: ({})
+    signal activitySwitcherRequested()
+    // KWin's virtual desktops (DesktopWatcher.desktops), and a click on one in the pager.
+    property var desktops: []
+    signal desktopPicked(string id)
+    readonly property var pagerDesktops: L.pagerDesktops(desktops)
+    TextMetrics {
+        id: activityMetrics
+        font.pixelSize: 12
+        font.weight: Font.DemiBold
+        text: island.kdeActivity.name || ""
+    }
+    // A long Activity name is cut short instead of stretching the pill.
+    readonly property int activityNameWidth: Math.min(Math.ceil(activityMetrics.advanceWidth) + 2, 110)
     // Repo packages waiting for an update; -1 while unknown. updatePackages lists them.
     property int updates: -1
     property var updatePackages: []
@@ -153,7 +172,8 @@ Item {
             now: now(), show: glances, event: next.length ? next[0] : null,
             battery: battery, charging: charging,
             temperature: weather ? weather.temperature : NaN, updates: updates, devices: btDevices,
-            todo: todos && todos.nextOpen && todos.nextOpen.id ? todos.nextOpen : null
+            todo: todos && todos.nextOpen && todos.nextOpen.id ? todos.nextOpen : null,
+            activity: kdeActivity, desktops: pagerDesktops
         })
     }
     function refreshGlance() { glanceTick++ }
@@ -289,7 +309,8 @@ Item {
     readonly property bool playing: player !== null && player.playbackStatus === L.Status.Playing
 
     readonly property var sizes: ({
-        idle: { w: (idleMode !== "glances" ? idleWidth
+        idle: { w: Math.max(idleMode === "glances" ? L.workspaceRoom(glance, activityNameWidth, pagerDesktops) : 0,
+                    idleMode !== "glances" ? idleWidth
                     : glance.kind === "event" ? Math.max(idleWidth, glance.link ? 290 : 230)
                     : glance.kind === "todo" ? Math.max(idleWidth, 250)
                     : glance.kind === "deviceLow" ? Math.max(idleWidth, 230)
@@ -403,7 +424,7 @@ Item {
         id: closeTimer
         interval: 600
         // Stays open while typing a note or a search, even with the pointer elsewhere.
-        running: island.open && !island.hovered && !(panelLoader.item && panelLoader.item.typing)
+        running: island.open && !island.closeOnFocusLost && !island.hovered && !(panelLoader.item && panelLoader.item.typing)
                  && (!island.openedByKeyboard || island.touched)
         onTriggered: island.open = false
     }
@@ -625,6 +646,106 @@ Item {
                     hoverEnabled: true
                     onClicked: island.linkRequested(island.glance.link)
                 }
+            }
+
+            // KDE's current Activity.
+            Kirigami.Icon {
+                objectName: "glanceActivityIcon"
+                visible: parent.kind === "clock" && island.glance.showActivity
+                anchors.verticalCenter: parent.verticalCenter
+                width: 14
+                height: 14
+                // Not a mask: people pick full-colour icons for their Activities too.
+                source: island.kdeActivity.icon || "activities"
+                fallback: "activities"
+                color: palette.windowText
+            }
+            Text {
+                objectName: "glanceActivity"
+                visible: parent.kind === "clock" && island.glance.showActivity
+                anchors.verticalCenter: parent.verticalCenter
+                width: island.activityNameWidth
+                text: island.kdeActivity.name || ""
+                textFormat: Text.PlainText
+                color: palette.windowText
+                font.pixelSize: 12
+                font.weight: Font.DemiBold
+                elide: Text.ElideRight
+                // Opens KDE's Activity switcher; covers the icon before the name too.
+                MouseArea {
+                    objectName: "glanceActivityArea"
+                    anchors.fill: parent
+                    anchors.margins: -8
+                    anchors.leftMargin: -25
+                    anchors.rightMargin: -5
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: island.activitySwitcherRequested()
+                }
+            }
+            Rectangle {
+                visible: parent.kind === "clock" && island.glance.showActivity
+                         && (island.glance.showDesktops || island.glance.showTime || island.glance.showWeather || island.glance.updates > 0)
+                anchors.verticalCenter: parent.verticalCenter
+                width: 1
+                height: 12
+                color: palette.dark
+            }
+
+            // A pager like Plasma's: a grey pill per virtual desktop, the current one in the
+            // accent colour. Click one to switch to it.
+            Row {
+                objectName: "glancePager"
+                visible: parent.kind === "clock" && island.glance.showDesktops
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: L.PAGER_GAP
+                Repeater {
+                    // Counted, not the list itself: a switch then recolours the pills instead of making them again.
+                    model: island.pagerDesktops.length
+                    delegate: Rectangle {
+                        id: desktopPill
+                        required property int index
+                        readonly property var desktop: island.pagerDesktops[index] || ({ id: "", number: 0, current: false })
+                        readonly property bool current: !!desktop.current
+                        objectName: "desktopPill" + index
+                        width: L.pagerPillWidth(desktop.number)
+                        height: 16
+                        radius: 8
+                        color: current ? palette.accent
+                             : Qt.rgba(palette.windowText.r, palette.windowText.g, palette.windowText.b, desktopArea.containsMouse ? 0.42 : 0.28)
+                        Behavior on color { ColorAnimation { duration: 150 } }
+                        Text {
+                            objectName: "desktopNumber"
+                            anchors.centerIn: parent
+                            text: desktopPill.desktop.number
+                            // White on the accent like the Join button, unless the accent is too pale for it.
+                            color: !desktopPill.current ? palette.windowText
+                                 : L.contrastRatio("#ffffff", palette.accent) >= 3 ? "#ffffff" : "#111113"
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
+                            font.features: { "tnum": 1 }
+                        }
+                        MouseArea {
+                            id: desktopArea
+                            anchors.fill: parent
+                            // Half the gap either side, so there's no dead space between pills.
+                            anchors.leftMargin: -L.PAGER_GAP / 2
+                            anchors.rightMargin: -L.PAGER_GAP / 2
+                            anchors.topMargin: -8
+                            anchors.bottomMargin: -8
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: island.desktopPicked(desktopPill.desktop.id)
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                visible: parent.kind === "clock" && island.glance.showDesktops
+                         && (island.glance.showTime || island.glance.showWeather || island.glance.updates > 0)
+                anchors.verticalCenter: parent.verticalCenter
+                width: 1
+                height: 12
+                color: palette.dark
             }
 
             Text {

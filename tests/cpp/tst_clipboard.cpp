@@ -40,6 +40,26 @@ private Q_SLOTS:
         QCOMPARE(h.items().at(1).toMap().value(QStringLiteral("kind")).toString(), QStringLiteral("text"));
     }
 
+    void testPausedSavesNothing()
+    {
+        QTemporaryDir dir;
+        ClipboardHistory h(dir.path(), false);
+        std::unique_ptr<QMimeData> a(textMime(QStringLiteral("before")));
+        std::unique_ptr<QMimeData> b(textMime(QStringLiteral("while paused")));
+        h.handleMime(a.get());
+        h.setPaused(true);
+        h.handleMime(b.get());
+        QCOMPARE(h.items().size(), 1);
+        QFile file(dir.filePath(QStringLiteral("history.json")));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(!file.readAll().contains("while paused"));
+        // What was there before is kept, and saving picks up again.
+        QCOMPARE(textAt(h, 0), QStringLiteral("before"));
+        h.setPaused(false);
+        h.handleMime(b.get());
+        QCOMPARE(h.items().size(), 2);
+    }
+
     void testCopyingAgainMovesToTopAndKeepsPin()
     {
         QTemporaryDir dir;

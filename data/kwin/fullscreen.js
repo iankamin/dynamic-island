@@ -1,6 +1,6 @@
 // Loaded into KWin by the island (src/fullscreenwatcher.cpp). Reports the active window's
 // screen and full-screen state, so the island knows when a game or film covers it, and keeps the
-// island above Plasma's panels.
+// island above Plasma's panels. It also turns the network widget's window into a popup.
 const SERVICE = "io.github.alnyz.DynamicIsland";
 const PATH = "/FullScreen";
 const IFACE = "io.github.alnyz.DynamicIsland.FullScreen";
@@ -22,7 +22,49 @@ function onClosed() {
     callDBus(SERVICE, PATH, IFACE, "reportFullScreen", "", false);
 }
 
+// The network widget opened from the Wi-Fi button (src/networkpopup.cpp). Plasma runs it as a plain
+// window, so here it's made to act like a tray popup: no frame, just under the island, and closed
+// when another window is picked. The island is asked whether the window is its own first, so a
+// widget the user runs the same way is left alone.
+const POPUP_TOP = 44;
+let popup = null;
+
+function adoptPopup(w) {
+    if (!w || !w.normalWindow || w.resourceClass !== "org.kde.plasmawindowed")
+        return;
+    callDBus(SERVICE, "/NetworkPopup", "io.github.alnyz.DynamicIsland.NetworkPopup", "owns", w.pid, function (own) {
+        if (own !== true || w.deleted)
+            return;
+        w.noBorder = true;
+        w.skipTaskbar = true;
+        w.skipPager = true;
+        w.skipSwitcher = true;
+        w.keepAbove = true;
+        const island = workspace.stackingOrder.find(o => o.dock && o.resourceClass === "dynamic-island");
+        const area = island ? island.frameGeometry : workspace.clientArea(KWin.PlacementArea, w);
+        const size = w.frameGeometry;
+        w.frameGeometry = { x: Math.round(area.x + (area.width - size.width) / 2), y: area.y + POPUP_TOP, width: size.width, height: size.height };
+        w.closed.connect(function () {
+            if (popup === w)
+                popup = null;
+        });
+        popup = w;
+        workspace.activeWindow = w;
+    });
+}
+
+function closePopupFor(w) {
+    if (!popup || !w || w === popup || w.transientFor === popup)
+        return;
+    const old = popup;
+    popup = null;
+    old.closeWindow();
+}
+
+workspace.windowAdded.connect(adoptPopup);
+
 function onActivated(w) {
+    closePopupFor(w);
     if (watched) {
         watched.fullScreenChanged.disconnect(reportFullScreen);
         watched.outputChanged.disconnect(reportFullScreen);

@@ -36,6 +36,14 @@ Window {
         InputRegion.setBlur(root, island.inputRect, island.blurRadius, island.blurBehind && island.translucent && island.height > 0.5)
     }
 
+    // For closing when the focus is lost. The wait lets it settle: it can leave and come straight back.
+    onActiveChanged: active ? focusCheck.stop() : focusCheck.restart()
+    Timer {
+        id: focusCheck
+        interval: 100
+        onTriggered: if (island.closeOnFocusLost && !root.active) island.open = false
+    }
+
     Prefs {
         id: prefs
         location: "file://" + AppConfig.path
@@ -49,6 +57,7 @@ Window {
         calendar: calendarSource
         appConfig: AppConfig
         blur: blurSettings
+        plasmaClipboard: plasmaClipboard
         onTourRequested: {
             settingsWindow.close()
             island.startTour()
@@ -62,7 +71,15 @@ Window {
         monitorOutput: prefs.style.liveBars && island.wantsLevel
     }
 
-    ClipboardHistory { id: clipboardHistory }
+    PlasmaClipboard {
+        id: plasmaClipboard
+        enabled: prefs.behaviour.plasmaClipboard
+    }
+
+    ClipboardHistory {
+        id: clipboardHistory
+        paused: plasmaClipboard.active
+    }
 
     NotesStore { id: notesStore }
 
@@ -190,6 +207,16 @@ Window {
     UpdatesWatcher {
         id: updatesWatcher
         enabled: prefs.idle.mode === "glances" && prefs.idle.updates
+    }
+
+    ActivityWatcher {
+        id: activityWatcher
+        enabled: prefs.idle.mode === "glances" && prefs.idle.activity
+    }
+
+    DesktopWatcher {
+        id: desktopWatcher
+        enabled: prefs.idle.mode === "glances" && prefs.idle.desktops
     }
 
     CameraWatcher {
@@ -361,7 +388,7 @@ Window {
                 Qt.callLater(() => activateLater.activateSoon(entry, origin))
         }
         onLinkRequested: url => Qt.openUrlExternally(url)
-        clipboard: clipboardHistory
+        clipboard: plasmaClipboard.active ? plasmaClipboard : clipboardHistory
         notes: notesStore
         todos: todoStore
         lyrics: lyricsSource
@@ -378,8 +405,9 @@ Window {
         extraTool: prefs.panel.extraTool
         onExtraToolChanged: prefs.panel.extraTool = extraTool
         focus: true
-        onWantsKeyboardChanged: InputRegion.setKeyboard(root, wantsKeyboard, openedByKeyboard)
-        onOpenedByKeyboardChanged: InputRegion.setKeyboard(root, wantsKeyboard, openedByKeyboard)
+        onWantsKeyboardChanged: InputRegion.setKeyboard(root, wantsKeyboard, takesKeyboard)
+        onTakesKeyboardChanged: InputRegion.setKeyboard(root, wantsKeyboard, takesKeyboard)
+        closeOnFocusLost: prefs.behaviour.closeOnFocusLost
         barHeight: prefs.shape.height
         idleWidth: prefs.shape.idleWidth
         compactWidth: prefs.shape.compactWidth
@@ -396,7 +424,12 @@ Window {
         batteryState: SystemStatus.batteryState
         batteryMinutes: SystemStatus.batteryMinutes
         idleMode: prefs.idle.mode
-        glances: ({ events: prefs.idle.events, battery: prefs.idle.battery, time: prefs.idle.time, weather: prefs.idle.weather, updates: prefs.idle.updates, todo: prefs.idle.todo, meetings: prefs.show.meetings })
+        glances: ({ events: prefs.idle.events, battery: prefs.idle.battery, time: prefs.idle.time, weather: prefs.idle.weather, updates: prefs.idle.updates, todo: prefs.idle.todo, meetings: prefs.show.meetings,
+                    activity: prefs.idle.activity, desktops: prefs.idle.desktops })
+        kdeActivity: activityWatcher.activity
+        onActivitySwitcherRequested: activityWatcher.openSwitcher()
+        desktops: desktopWatcher.desktops
+        onDesktopPicked: id => desktopWatcher.switchTo(id)
         updates: updatesWatcher.count
         updatePackages: updatesWatcher.packages
         btDevices: btWatcher.devices
@@ -428,7 +461,12 @@ Window {
             root.traceStep("panel built")
             root.traceFrame = root.trace
         }
-        onOpenChanged: if (open) {
+        onOpenChanged: if (!open) {
+            root.traceStep("closed")
+        } else {
+            // Focus lost before it opened has nothing to do with it.
+            focusCheck.stop()
+            plasmaClipboard.refresh()
             root.traceStep("open")
             // Opening the panel (Meta+N) brings a hidden island back.
             hiddenByUser = false

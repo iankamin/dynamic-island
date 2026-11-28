@@ -6,7 +6,7 @@
 
 class QMimeData;
 
-// Our own copy history: Plasma's Klipper history isn't reachable from other apps.
+// Our own copy history, for when Plasma's isn't used (see PlasmaClipboard).
 // Stored as history.json (0600) plus one PNG per copied image.
 class ClipboardHistory : public QObject
 {
@@ -14,12 +14,16 @@ class ClipboardHistory : public QObject
     QML_ELEMENT
 
     Q_PROPERTY(QVariantList items READ items NOTIFY itemsChanged)
+    // While paused nothing copied is saved. What was saved before stays.
+    Q_PROPERTY(bool paused READ paused WRITE setPaused NOTIFY pausedChanged)
 
 public:
     explicit ClipboardHistory(QObject *parent = nullptr);
     ClipboardHistory(const QString &directory, bool watchSystem, QObject *parent = nullptr);
 
     QVariantList items() const { return m_items; }
+    bool paused() const { return m_paused; }
+    void setPaused(bool on);
 
     void handleMime(const QMimeData *mime);
 
@@ -39,6 +43,7 @@ public:
 
 Q_SIGNALS:
     void itemsChanged();
+    void pausedChanged();
 
 private:
     int indexOf(const QString &id) const;
@@ -51,5 +56,6 @@ private:
 
     QString m_dir;
     bool m_watch;
+    bool m_paused = false;
     QVariantList m_items;
 };

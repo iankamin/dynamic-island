@@ -341,6 +341,7 @@ Item {
         target: quickSlot.item
         ignoreUnknownSignals: true
         function onTabRequested(tab) { panel.tab = tab }
+        function onCloseRequested() { panel.closeRequested() }
     }
     Binding {
         target: quickSlot.item
@@ -480,6 +481,13 @@ Item {
             active: panel.tab === "clipboard" && panel.clipboard !== null
             sourceComponent: ClipboardTab {
                 items: panel.clipboard.items
+                readOnly: !!panel.clipboard.readOnly
+                // Closed first: Plasma's popup opens at the pointer, where the panel would cover it.
+                onManageRequested: {
+                    const clipboard = panel.clipboard
+                    panel.closeRequested()
+                    clipboard.openPopup()
+                }
                 onCopyRequested: id => panel.clipboard.copy(id)
                 onPinRequested: (id, on) => panel.clipboard.pin(id, on)
                 onRemoveRequested: id => {

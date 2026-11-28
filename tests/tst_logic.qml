@@ -254,6 +254,51 @@ TestCase {
         compare(g({ show: { events: true, battery: true, time: false, weather: false } }).kind, "clock")
         compare(g({ show: { events: true, battery: false, time: false, weather: false } }).kind, "none")    }
 
+    function test_idle_glance_activity_and_desktops() {
+        const desk = (n, current) => ({ id: "d" + n, number: n, name: "Desktop " + n, current: current })
+        const three = [desk(1, false), desk(2, true), desk(3, false)]
+        const only = { activity: true, desktops: true }
+        const g = (over) => L.idleGlance(Object.assign({ now: new Date(2026, 9, 23, 16, 35), show: only, battery: -1, temperature: NaN,
+                                                         activity: { id: "1", name: "Gaming", icon: "" }, desktops: three }, over))
+        compare(g({}).kind, "clock")
+        compare(g({}).showActivity, true)
+        compare(g({}).showDesktops, true)
+        // Either one is enough on its own; switched off or with nothing to show, they're left out.
+        compare(g({ activity: {} }).showActivity, false)
+        compare(g({ activity: {} }).kind, "clock")
+        compare(g({ desktops: [] }).kind, "clock")
+        compare(g({ desktops: [desk(1, true)] }).showDesktops, false)
+        compare(g({ activity: {}, desktops: [desk(1, true)] }).kind, "none")
+        compare(g({ show: {} }).kind, "none")
+        // More pressing things still come first.
+        compare(g({ show: Object.assign({ todo: true }, only), todo: { id: "t", text: "x" } }).kind, "todo")
+    }
+
+    function test_pager_desktops() {
+        const list = (count, current) => Array.from({ length: count }, (x, i) => ({ id: "d" + i, number: i + 1, current: i + 1 === current }))
+        const numbers = (count, current) => L.pagerDesktops(list(count, current)).map(d => d.number)
+        compare(numbers(0, 0), [])
+        compare(numbers(3, 2), [1, 2, 3])
+        compare(numbers(9, 9), [1, 2, 3, 4, 5, 6, 7, 8, 9])
+        // With more than fit, the ones around the current one.
+        compare(numbers(20, 1), [1, 2, 3, 4, 5, 6, 7, 8, 9])
+        compare(numbers(20, 10), [6, 7, 8, 9, 10, 11, 12, 13, 14])
+        compare(numbers(20, 20), [12, 13, 14, 15, 16, 17, 18, 19, 20])
+        compare(L.pagerWidth([]), 0)
+        compare(L.pagerWidth(list(3, 1)), 68)
+        compare(L.workspaceRoom({ kind: "todo" }, 50, list(3, 1)), 0)
+        compare(L.workspaceRoom({ kind: "clock", showTime: true }, 50, list(3, 1)), 0)
+        compare(L.workspaceRoom({ kind: "clock", showDesktops: true }, 50, list(3, 1)), 100)
+    }
+
+    function test_sound_devices() {
+        const named = names => names.map(n => ({ name: n, virtualDevice: n.startsWith("virtual") }))
+        const kept = names => L.soundDevices(named(names)).map(d => d.name)
+        compare(kept(["alsa_output.hdmi", "virtual_sink", "easyeffects_sink"]), ["alsa_output.hdmi", "virtual_sink", "easyeffects_sink"])
+        compare(kept(["alsa_input.mic", "alsa_output.hdmi.monitor", "virtual_mic"]), ["alsa_input.mic", "virtual_mic"])
+        compare(kept(["auto_null", "auto_null.monitor"]), [])
+    }
+
     function test_device_label() {
         compare(L.deviceLabel("Ryzen HD Audio Controller Speaker", "Speaker"), "Speaker")
         compare(L.deviceLabel("Galaxy Buds2", "Headset"), "Galaxy Buds2")

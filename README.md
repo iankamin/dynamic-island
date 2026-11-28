@@ -19,7 +19,7 @@ https://github.com/user-attachments/assets/41d47ead-64d6-4dfa-99cd-7c2cd56dae01
 
 - Cover art and a small level meter that follows the sound while music plays, or the countdown while a timer runs. With both, it switches between them, and a touchpad swipe switches by hand. The song title in the middle gives way to the line being sung when LRCLIB has timed lyrics for it: the words sit centred and the notch grows to fit the line, scrolling only when it would outgrow the screen (Settings → Behaviour).
 - Point at the battery ring for the charge, whether it's charging, and the time until full or empty.
-- When nothing is going on, it shows a glance (an event starting soon, low battery on the laptop or a Bluetooth device, your next To-Do task with a circle to tick it off, the time, the weather, how many system updates are waiting, off by default; click the count to see the packages and update them in a terminal) or an animation: aurora, wave, fireflies, a pixel cat, or your own GIF or WebP.
+- When nothing is going on, it shows a glance (an event starting soon, low battery on the laptop or a Bluetooth device, your next To-Do task with a circle to tick it off, the time, the weather, how many system updates are waiting, off by default; click the count to see the packages and update them in a terminal; the time also comes with your current Activity (click it for KDE's Activity switcher) and a pager: a grey pill per virtual desktop, the current one in the accent colour, click one to switch to it) or an animation: aurora, wave, fireflies, a pixel cat, or your own GIF or WebP.
 - While a download, copy or extraction runs, it takes a turn too: the file name or "3 jobs", the combined percent and a thin line filling along the bottom. Point at it to see each job and its time left. On the music and timer turns, a small blue chip shows jobs are running.
 - Scroll up or down on it to change the volume, or the minutes left while the timer shows. Middle-click plays or pauses.
 - Point at it to see the song title and a seek bar you can drag. Click it, or press Meta+N from anywhere, to open the panel. Meta+N again or Esc closes it. With the panel open from the keyboard, 1–9 or Tab switch tabs, Space plays or pauses and ←/→ seek 5 seconds. Meta+Shift+V opens clipboard history with the search box ready. Both keys can be changed in System Settings → Shortcuts → Dynamic Island; to use Meta+V for clipboard history, first take it off Plasma's own clipboard popup there.
@@ -41,7 +41,7 @@ https://github.com/user-attachments/assets/41d47ead-64d6-4dfa-99cd-7c2cd56dae01
 - Home: music, the month calendar (click a day to see its events; public holidays in orange, festivals with an orange dot), weather for the next few hours (click it for the full forecast on weather.com), upcoming events with a Join button for Meet, Zoom and Teams links, and the timer.
 - Music: cover with a soft colour glow, seeking, shuffle, repeat and player volume. With more than one player open, chips pick which one the island follows. The level bars, seek bars and a thin edge on the pill take the cover's main colour (Settings → Look). The lyrics button shows synced lyrics from LRCLIB; click a line to jump to it.
 - Timer: drag the minute tape or pick a preset, or start a Pomodoro (25 minutes of focus, 5 minute breaks, a long one every fourth). The pill's countdown turns red while focusing and green on a break.
-- Sound mixer: output and input devices, mic level, and per-app volume.
+- Sound mixer: a menu of every output and one of every input (HDMI, DisplayPort and virtual devices too), mic level, and per-app volume.
 - Notifications: the saved ones from the last 7 days, grouped by app, with the new ones marked. Click one to open its app. Settings choose how long they're kept and which kinds and apps are saved.
 - To-Do: add tasks, tick them off and clear the done ones.
 - Deleting a note, clipboard item or task shows Undo for a few seconds.
@@ -49,7 +49,7 @@ https://github.com/user-attachments/assets/41d47ead-64d6-4dfa-99cd-7c2cd56dae01
 
 ### Quick buttons
 
-The panel has buttons for battery, volume, Wi-Fi, Bluetooth (with a badge for a connected device's battery), do not disturb, keeping the screen awake, screenshot and lock.
+The panel has buttons for battery, volume, Wi-Fi (right-click for Plasma's network popup), Bluetooth (with a badge for a connected device's battery), do not disturb, keeping the screen awake, screenshot and lock.
 
 ## Requirements
 
@@ -104,6 +104,8 @@ Lyrics come from [BetterLyrics](https://lyrics-api.boidu.dev), [lrc.red](https:/
 Weather comes from [Open-Meteo](https://open-meteo.com). The location is found from your IP address through geojs.io, or you can set a city in Settings. When the IP lookup has no city name, the place is named from its coordinates through BigDataCloud.
 
 ## Where things are stored
+
+By default the Clipboard tab shows Plasma's own history (`~/.local/share/klipper`), which is only ever read, and the island saves no copy of its own. Without one, or when you pick the island's own history in Settings → Behaviour, what you copy is saved in the clipboard folder below.
 
 - Settings: `~/.config/dynamic-island.conf` (only readable by you, since it can hold calendar addresses)
 - Clipboard history: `~/.local/share/dynamic-island/clipboard`

@@ -16,6 +16,8 @@ QQC.ApplicationWindow {
     property var appConfig: null
     // BlurSettings: KWin's blur strength. Passed in, like appConfig, so tests load without it.
     property var blur: null
+    // PlasmaClipboard, to say when Plasma's clipboard history isn't there. Passed in, like appConfig.
+    property var plasmaClipboard: null
     signal tourRequested()
 
     title: "Dynamic Island settings"
@@ -469,6 +471,45 @@ QQC.ApplicationWindow {
                         checked: win.prefs.behaviour.openOnHover
                         onToggled: win.prefs.behaviour.openOnHover = true
                     }
+                    QQC.ButtonGroup { id: closeGroup }
+                    QQC.RadioButton {
+                        objectName: "closeOnLeave"
+                        Kirigami.FormData.label: "Close the panel:"
+                        text: "When the pointer leaves it"
+                        QQC.ButtonGroup.group: closeGroup
+                        checked: !win.prefs.behaviour.closeOnFocusLost
+                        onToggled: win.prefs.behaviour.closeOnFocusLost = false
+                    }
+                    QQC.RadioButton {
+                        objectName: "closeOnFocusLost"
+                        text: "When it loses focus (you click or switch elsewhere)"
+                        QQC.ButtonGroup.group: closeGroup
+                        checked: win.prefs.behaviour.closeOnFocusLost
+                        onToggled: win.prefs.behaviour.closeOnFocusLost = true
+                    }
+                    QQC.ButtonGroup { id: clipboardGroup }
+                    QQC.RadioButton {
+                        objectName: "clipboardPlasma"
+                        Kirigami.FormData.label: "Clipboard history:"
+                        text: "Use Plasma's, without saving a second copy"
+                        QQC.ButtonGroup.group: clipboardGroup
+                        checked: win.prefs.behaviour.plasmaClipboard
+                        onToggled: win.prefs.behaviour.plasmaClipboard = true
+                    }
+                    QQC.RadioButton {
+                        objectName: "clipboardOwn"
+                        text: "Save the island's own (pin and delete items here)"
+                        QQC.ButtonGroup.group: clipboardGroup
+                        checked: !win.prefs.behaviour.plasmaClipboard
+                        onToggled: win.prefs.behaviour.plasmaClipboard = false
+                    }
+                    QQC.Label {
+                        objectName: "clipboardMissing"
+                        visible: win.prefs.behaviour.plasmaClipboard && win.plasmaClipboard !== null && !win.plasmaClipboard.available
+                        text: "Plasma's history wasn't found, so the island saves its own for now."
+                        opacity: 0.7
+                        font: Kirigami.Theme.smallFont
+                    }
                 }
             }
             Page {
@@ -682,6 +723,20 @@ QQC.ApplicationWindow {
                         text: "Next task from the To-Do list"
                         checked: win.prefs.idle.todo
                         onToggled: win.prefs.idle.todo = checked
+                    }
+                    QQC.CheckBox {
+                        objectName: "idleActivity"
+                        visible: win.prefs.idle.mode === "glances"
+                        text: "Current Activity"
+                        checked: win.prefs.idle.activity
+                        onToggled: win.prefs.idle.activity = checked
+                    }
+                    QQC.CheckBox {
+                        objectName: "idleDesktops"
+                        visible: win.prefs.idle.mode === "glances"
+                        text: "Virtual desktops (click one to switch to it)"
+                        checked: win.prefs.idle.desktops
+                        onToggled: win.prefs.idle.desktops = checked
                     }
                     QQC.ComboBox {
                         id: artPicker

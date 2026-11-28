@@ -15,6 +15,8 @@ Row {
     readonly property var btSummary: L.bluetoothSummary(devices)
     // A tab the panel should switch to (the volume button opens the mixer).
     signal tabRequested(string tab)
+    // Something opened outside the panel, which would cover it.
+    signal closeRequested()
 
     Rectangle {
         visible: SystemStatus.battery >= 0 && !quick.hidden.includes("battery")
@@ -108,7 +110,12 @@ Row {
     }
     QuickButton {
         objectName: "qb-wifi"
-        label: "Wi-Fi"
+        label: "Wi-Fi (right-click for networks)"
+        // Opened before the panel closes, which takes this button with it.
+        onRightClicked: {
+            NetworkPopup.toggle()
+            quick.closeRequested()
+        }
         on: SystemStatus.wifi
         iconName: SystemStatus.wifi ? "network-wireless" : "network-wireless-disconnected"
         onClicked: SystemStatus.setWifi(!SystemStatus.wifi)

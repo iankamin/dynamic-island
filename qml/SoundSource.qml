@@ -78,8 +78,8 @@ QtObject {
         return out
     }
     function rebuild() {
-        outputs = collect(sinkList).filter(d => !d.virtualDevice)
-        inputs = collect(sourceList).filter(d => !d.virtualDevice && !d.name.endsWith(".monitor"))
+        outputs = L.soundDevices(collect(sinkList))
+        inputs = L.soundDevices(collect(sourceList))
         apps = collect(appList).filter(a => !a.virtualStream)
         recorders = L.recordingApps(collect(recordList))
         Qt.callLater(sound.updateOutputTarget)

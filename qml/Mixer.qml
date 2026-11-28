@@ -27,7 +27,9 @@ Item {
     readonly property var input: inputs.find(d => d.default) || inputs[0] || null
 
     function label(d) {
-        return L.deviceLabel(d.description, d.ports && d.ports.length ? d.ports[d.activePortIndex].description : "")
+        // Virtual devices have no ports.
+        const port = d.ports && d.ports.length ? d.ports[d.activePortIndex] : null
+        return L.deviceLabel(d.description, port ? port.description : "")
     }
 
     Column {
@@ -36,22 +38,16 @@ Item {
         spacing: 10
 
         Heading { text: "OUTPUT" }
-        Flow {
+        DeviceMenu {
             width: parent.width
-            spacing: 6
-            Repeater {
-                model: mixer.outputs.filter(d => !d.description.includes("HDMI") && !d.description.includes("DisplayPort"))
-                delegate: Pill {
-                    required property var modelData
-                    required property int index
-                    objectName: "output-" + index
-                    height: 30
-                    iconName: modelData.iconName || "audio-speakers"
-                    text: mixer.label(modelData)
-                    selected: mixer.output !== null && modelData.name === mixer.output.name
-                    onClicked: mixer.setDefault(modelData)
-                }
-            }
+            kind: "output"
+            bounds: mixer
+            devices: mixer.outputs
+            current: mixer.output
+            label: mixer.label
+            fallbackIcon: "audio-speakers"
+            emptyText: "No outputs"
+            onPicked: d => mixer.setDefault(d)
         }
         DeviceVolume {
             device: mixer.output
@@ -62,22 +58,16 @@ Item {
 
         Item { width: 1; height: 8 }
         Heading { text: "INPUT" }
-        Flow {
+        DeviceMenu {
             width: parent.width
-            spacing: 6
-            Repeater {
-                model: mixer.inputs
-                delegate: Pill {
-                    required property var modelData
-                    required property int index
-                    objectName: "input-" + index
-                    height: 30
-                    iconName: "audio-input-microphone"
-                    text: mixer.label(modelData)
-                    selected: mixer.input !== null && modelData.name === mixer.input.name
-                    onClicked: mixer.setDefault(modelData)
-                }
-            }
+            kind: "input"
+            bounds: mixer
+            devices: mixer.inputs
+            current: mixer.input
+            label: mixer.label
+            fallbackIcon: "audio-input-microphone"
+            emptyText: "No inputs"
+            onPicked: d => mixer.setDefault(d)
         }
         DeviceVolume {
             device: mixer.input

@@ -39,9 +39,17 @@ ClipboardHistory::ClipboardHistory(const QString &directory, bool watchSystem, Q
     }
 }
 
+void ClipboardHistory::setPaused(bool on)
+{
+    if (on == m_paused)
+        return;
+    m_paused = on;
+    Q_EMIT pausedChanged();
+}
+
 void ClipboardHistory::handleMime(const QMimeData *mime)
 {
-    if (!mime || mime->data(QStringLiteral("x-kde-passwordManagerHint")) == "secret")
+    if (m_paused || !mime || mime->data(QStringLiteral("x-kde-passwordManagerHint")) == "secret")
         return;
 
     const QString text = mime->text().trimmed();

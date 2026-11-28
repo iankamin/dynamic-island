@@ -57,6 +57,30 @@ TestCase {
         verify(!findChild(win.contentItem, "historyKind-apps").enabled)
     }
 
+    function test_close_and_clipboard_choices() {
+        const { prefs, win } = make()
+        win.page = 1
+        waitForRendering(win.contentItem)
+        const find = name => findChild(win.contentItem, name)
+        compare(prefs.behaviour.closeOnFocusLost, false)
+        verify(find("closeOnLeave").checked)
+        mouseClick(find("closeOnFocusLost"))
+        compare(prefs.behaviour.closeOnFocusLost, true)
+        verify(!find("closeOnLeave").checked)
+        mouseClick(find("closeOnLeave"))
+        compare(prefs.behaviour.closeOnFocusLost, false)
+
+        compare(prefs.behaviour.plasmaClipboard, true)
+        compare(find("clipboardMissing").visible, false)
+        win.plasmaClipboard = { available: false }
+        compare(find("clipboardMissing").visible, true)
+        mouseClick(find("clipboardOwn"))
+        compare(prefs.behaviour.plasmaClipboard, false)
+        compare(find("clipboardMissing").visible, false)
+        mouseClick(find("clipboardPlasma"))
+        compare(prefs.behaviour.plasmaClipboard, true)
+    }
+
     function test_urgent_app_switch() {
         const { prefs, win } = make()
         prefs.fullScreen.urgent = []
@@ -103,6 +127,8 @@ TestCase {
         compare(hit.pageTitle, "General")
         const row = findChild(win.contentItem, "searchResult" + win.results.indexOf(hit))
         verify(row)
+        // Until the next frame it has no size, and a click would miss it.
+        waitForRendering(win.contentItem)
         mouseClick(row)
         compare(win.page, 8)
         compare(win.query, "")

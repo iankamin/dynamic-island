@@ -18,6 +18,7 @@ Item {
             onPinRequested: (id, on) => stage.calls.push("pin " + id + " " + on)
             onRemoveRequested: id => stage.calls.push("remove " + id)
             onClearRequested: stage.calls.push("clear")
+            onManageRequested: stage.calls.push("manage")
         }
     }
 
@@ -60,6 +61,25 @@ Item {
             mouseClick(findChild(t, "clipClear"))
             compare(stage.calls, ["copy a", "pin a true", "remove a", "clear"])
             tryCompare(findChild(t, "clipToast"), "visible", true)
+        }
+
+        function test_read_only_offers_plasma_instead_of_changes() {
+            const t = make()
+            compare(findChild(t, "clipManage").visible, false)
+            t.readOnly = true
+            for (const name of ["clipPin", "clipDelete", "clipClear"])
+                compare(findChild(t, name).visible, false, name)
+            waitForRendering(t)
+            mouseClick(findChild(t, "clipCopy"))
+            mouseClick(findChild(t, "clipManage"))
+            compare(stage.calls, ["copy a", "manage"])
+        }
+
+        function test_copied_text_is_never_markup() {
+            const t = make([{ id: "m", kind: "text", text: "<img src='http://127.0.0.1:9/x.png'><b>hi</b>", pinned: false, time: Date.now() }])
+            const preview = findChild(t, "clipPreview")
+            compare(preview.textFormat, Text.PlainText)
+            compare(preview.text, "<img src='http://127.0.0.1:9/x.png'><b>hi</b>")
         }
 
         function test_pinned_item_offers_unpin() {

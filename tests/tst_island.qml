@@ -201,6 +201,120 @@ Item {
             compare(findChild(island, "glanceUpdates").visible, false)
         }
 
+        function desks(current) {
+            return [1, 2, 3].map(n => ({ id: "desk" + n, number: n, name: "Desktop " + n, current: n === current }))
+        }
+
+        function test_pager_shows_every_desktop_and_marks_the_current_one() {
+            const { island } = make(null)
+            island.glances = ({ time: true, desktops: true })
+            island.desktops = desks(2)
+            const pager = findChild(island, "glancePager")
+            tryVerify(() => pager.visible)
+            const pills = [0, 1, 2].map(i => findChild(island, "desktopPill" + i))
+            compare(pills.map(p => findChild(p, "desktopNumber").text), ["1", "2", "3"])
+            const accent = island.palette.accent
+            const ink = island.palette.windowText
+            const grey = Qt.rgba(ink.r, ink.g, ink.b, 0.28)
+            tryVerify(() => Qt.colorEqual(pills[1].color, accent))
+            verify(Qt.colorEqual(pills[0].color, grey))
+            verify(Qt.colorEqual(pills[2].color, grey))
+            // Switching recolours the same pills.
+            island.desktops = desks(3)
+            tryVerify(() => Qt.colorEqual(pills[2].color, accent))
+            tryVerify(() => Qt.colorEqual(pills[1].color, grey))
+            compare(findChild(island, "desktopPill2"), pills[2])
+            // A single desktop has no pager, like Plasma's; nor does one switched off.
+            island.desktops = [desks(1)[0]]
+            compare(pager.visible, false)
+            island.desktops = desks(1)
+            compare(pager.visible, true)
+            island.glances = ({ time: true, desktops: false })
+            compare(pager.visible, false)
+        }
+
+        function test_pager_click_picks_a_desktop_and_keeps_the_panel_closed() {
+            const { island } = make(null)
+            island.glances = ({ time: true, desktops: true })
+            island.desktops = desks(1)
+            const picked = []
+            island.desktopPicked.connect(id => picked.push(id))
+            tryVerify(() => findChild(island, "glancePager").visible)
+            tryCompare(island, "width", island.size.w)
+            waitForRendering(island)
+            mouseClick(findChild(island, "desktopPill2"))
+            compare(picked, ["desk3"])
+            wait(Qt.styleHints.mouseDoubleClickInterval + 50)
+            mouseClick(findChild(island, "desktopPill1"))
+            compare(picked, ["desk3", "desk2"])
+            compare(island.open, false)
+        }
+
+        function test_activity_glance() {
+            const { island } = make(null)
+            island.glances = ({ time: true, activity: true })
+            const name = findChild(island, "glanceActivity")
+            compare(name.visible, false)
+            island.kdeActivity = ({ id: "1", name: "Gaming", icon: "input-gaming" })
+            tryVerify(() => name.visible)
+            compare(name.text, "Gaming")
+            compare(name.truncated, false)
+            compare(findChild(island, "glanceActivityIcon").source, "input-gaming")
+            // Names are shown as they are, never as markup, and long ones are cut short.
+            compare(name.textFormat, Text.PlainText)
+            island.kdeActivity = ({ id: "2", name: "A really long name for an Activity", icon: "" })
+            compare(name.width, 110)
+            compare(findChild(island, "glanceActivityIcon").source, "activities")
+        }
+
+        function test_activity_click_asks_for_the_switcher() {
+            const { island } = make(null)
+            island.glances = ({ time: true, activity: true })
+            island.kdeActivity = ({ id: "1", name: "Gaming", icon: "input-gaming" })
+            let asked = 0
+            island.activitySwitcherRequested.connect(() => asked++)
+            tryVerify(() => findChild(island, "glanceActivity").visible)
+            tryCompare(island, "width", island.size.w)
+            waitForRendering(island)
+            mouseClick(findChild(island, "glanceActivity"))
+            compare(asked, 1)
+            wait(Qt.styleHints.mouseDoubleClickInterval + 50)
+            // The icon counts too.
+            mouseClick(findChild(island, "glanceActivityIcon"))
+            compare(asked, 2)
+            compare(island.open, false)
+        }
+
+        function test_activity_and_pager_fit_beside_the_battery_ring_data() {
+            return [
+                { tag: "everything", glances: { battery: true, time: true, weather: true, updates: true, activity: true, desktops: true }, battery: 60 },
+                { tag: "no battery", glances: { battery: true, time: true, weather: true, activity: true, desktops: true }, battery: -1 },
+                { tag: "pager and battery", glances: { battery: true, desktops: true }, battery: 60 },
+                { tag: "activity only", glances: { activity: true }, battery: -1 }
+            ]
+        }
+        function test_activity_and_pager_fit_beside_the_battery_ring(data) {
+            const { island } = make(null)
+            island.weather = { temperature: -12, code: 3 }
+            island.updates = 123
+            island.battery = data.battery
+            island.kdeActivity = ({ id: "1", name: "A really long name for an Activity", icon: "" })
+            island.desktops = Array.from({ length: 20 }, (x, i) => ({ id: "d" + i, number: i + 1, name: "", current: i === 14 }))
+            island.glances = data.glances
+            island.refreshGlance()
+            const row = findChild(island, "glanceRow")
+            const ring = findChild(island, "batteryRing")
+            tryVerify(() => row.visible)
+            tryCompare(island, "width", island.size.w)
+            waitForRendering(island)
+            const start = row.mapToItem(island, 0, 0).x
+            const end = row.mapToItem(island, row.width, 0).x
+            verify(start >= 8, "starts at " + start)
+            const limit = ring.visible ? ring.mapToItem(island, 0, 0).x : island.width - 8
+            verify(end <= limit, end + " <= " + limit)
+            verify(island.width <= 900, "width " + island.width)
+        }
+
         function test_idle_shows_event_soon() {
             const { island } = make(null)
             island.now = () => new Date(2026, 9, 23, 16, 35)
@@ -1819,6 +1933,50 @@ Item {
             mouseMove(stage, 1090, 510)
             wait(700)
             compare(island.open, false)
+        }
+
+        function test_close_on_focus_lost_ignores_the_pointer() {
+            const { island } = make()
+            compare(island.takesKeyboard, false)
+            island.closeOnFocusLost = true
+            // Only while it's open does it want the keyboard.
+            compare(island.wantsKeyboard, false)
+            mouseMove(island, 10, 10)
+            mouseClick(island, 10, 10)
+            tryCompare(island, "mode", "open")
+            tryCompare(island, "wantsKeyboard", true)
+            compare(island.takesKeyboard, true)
+            mouseMove(stage, 1090, 510)
+            wait(1200)
+            compare(island.open, true)
+            // Switching back while it's open goes by the pointer again.
+            island.closeOnFocusLost = false
+            tryCompare(island, "open", false, 1500)
+            compare(island.wantsKeyboard, false)
+        }
+
+        function test_device_menu_keeps_the_panel_open() {
+            const { island } = make()
+            const device = (n, on) => ({ name: n, description: n, ports: [], activePortIndex: -1, default: on, volume: 0, muted: false, iconName: "" })
+            island.sound = { outputs: [device("One", true), device("Two", false)], inputs: [], apps: [], micLevel: -1, monitorMic: false }
+            mouseMove(island, 10, 10)
+            mouseClick(island, 10, 10)
+            tryCompare(island, "mode", "open")
+            tryCompare(island, "height", island.size.h)
+            findChild(island, "homePanel").tab = "mixer"
+            tryVerify(() => findChild(island, "outputMenu") !== null)
+            waitForRendering(island)
+            const button = findChild(island, "outputMenu")
+            mouseMove(button, 20, 10)
+            mouseClick(button)
+            tryVerify(() => findChild(island, "output-1") !== null)
+            waitForRendering(island)
+            const row = findChild(island, "output-1")
+            mouseMove(row, 20, 10)
+            mouseMove(row, 30, 12)
+            wait(1000)
+            compare(island.open, true)
+            compare(findChild(island, "outputList").visible, true)
         }
 
         function test_open_paused_refreshes_position() {

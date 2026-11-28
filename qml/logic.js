@@ -392,16 +392,69 @@ function idleGlance(o) {
     const showTime = !!o.show.time
     const showWeather = !!o.show.weather && !isNaN(o.temperature)
     const showBattery = !!o.show.battery && o.battery >= 0
-    if (!showTime && !showWeather && !showBattery)
+    const showActivity = !!o.show.activity && !!o.activity && !!o.activity.name
+    // Like Plasma's pager, a single desktop shows nothing.
+    const showDesktops = !!o.show.desktops && !!o.desktops && o.desktops.length > 1
+    if (!showTime && !showWeather && !showBattery && !showActivity && !showDesktops)
         return { kind: "none" }
     const time = String(o.now.getHours()).padStart(2, "0") + ":" + String(o.now.getMinutes()).padStart(2, "0")
     const updates = o.show.updates && o.updates > 0 ? o.updates : 0
-    return { kind: "clock", time: time, showTime: showTime, showWeather: showWeather, showBattery: showBattery, updates: updates }
+    return { kind: "clock", time: time, showTime: showTime, showWeather: showWeather, showBattery: showBattery, updates: updates,
+             showActivity: showActivity, showDesktops: showDesktops }
+}
+
+// The idle pill's pager: at most this many desktops, with this gap between their pills.
+var PAGER_MAX = 9
+var PAGER_GAP = 4
+
+// The desktops the pager shows: all of them, or with a lot of them the ones around the current one.
+function pagerDesktops(desktops) {
+    const all = Array.from(desktops || [])
+    if (all.length <= PAGER_MAX)
+        return all
+    const at = Math.max(0, all.findIndex(d => d.current))
+    const from = Math.max(0, Math.min(all.length - PAGER_MAX, at - Math.floor(PAGER_MAX / 2)))
+    return all.slice(from, from + PAGER_MAX)
+}
+
+// A pill fits its number: two digits need a little more room.
+function pagerPillWidth(number) {
+    return number < 10 ? 20 : 26
+}
+
+function pagerWidth(desktops) {
+    return desktops.reduce((w, d) => w + pagerPillWidth(d.number), 0) + Math.max(0, desktops.length - 1) * PAGER_GAP
+}
+
+// The room the idle pill needs for a clock glance with the Activity or the desktops in it, 0 without
+// them. Groups are 7 px either side of a 1 px line. The battery ring sits outside the centred row.
+function workspaceRoom(glance, nameWidth, desktops) {
+    if (glance.kind !== "clock" || (!glance.showActivity && !glance.showDesktops))
+        return 0
+    const groups = []
+    if (glance.showActivity)
+        groups.push(14 + 7 + nameWidth)
+    if (glance.showDesktops)
+        groups.push(pagerWidth(desktops))
+    if (glance.showTime)
+        groups.push(40)
+    if (glance.showWeather)
+        groups.push(14 + 7 + 32)
+    if (glance.updates > 0)
+        groups.push(14 + 7 + 24)
+    return Math.ceil(groups.reduce((a, b) => a + b, 0)) + (groups.length - 1) * 15 + (glance.showBattery ? 56 : 32)
 }
 
 // "Ryzen HD Audio Controller Speaker" → "Speaker": the port name when the device name ends with it.
 function deviceLabel(description, portDescription) {
     return portDescription && description.endsWith(portDescription) ? portDescription : description
+}
+
+// Every output or input there is, virtual ones too (EasyEffects, loopbacks, combined outputs). Only
+// left out: monitors, which record an output rather than a microphone, and PipeWire's stand-in for
+// having no device at all.
+function soundDevices(list) {
+    return list.filter(d => !d.name.endsWith(".monitor") && d.name !== "auto_null")
 }
 
 var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
