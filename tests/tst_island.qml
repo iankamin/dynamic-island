@@ -198,9 +198,18 @@ Item {
             island.refreshGlance()
             compare(findChild(island, "glanceUpdates").visible, true)
             compare(findChild(island, "glanceUpdates").text, "12")
+            compare(findChild(island, "glanceAurIcon").visible, false)
+            // AUR updates have their own count, with or without official ones.
+            const width = island.size.w
+            island.aurUpdates = 3
+            compare(findChild(island, "glanceAurIcon").visible, true)
+            compare(findChild(island, "glanceAurUpdates").text, "3")
+            compare(findChild(island, "glanceUpdates").text, "12")
+            verify(island.size.w > width)
             island.updates = 0
             island.refreshGlance()
             compare(findChild(island, "glanceUpdates").visible, false)
+            compare(findChild(island, "glanceAurUpdates").visible, true)
         }
 
         function desks(current) {
@@ -1683,6 +1692,9 @@ Item {
             island.glances = ({ events: true, battery: true, time: true, weather: true, updates: true })
             island.updates = 2
             island.updatePackages = [{ name: "linux", from: "6.1-1", to: "6.2-1" }, { name: "mesa", from: "3:26.2.5-1", to: "3:26.2.6-1" }]
+            island.aurUpdates = 1
+            island.aurPackages = [{ name: "foo-bin", from: "1.0-1", to: "1.1-1" }]
+            island.aurHelper = true
             island.refreshGlance()
             const count = findChild(island, "glanceUpdates")
             tryVerify(() => count.visible)
@@ -1693,13 +1705,44 @@ Item {
             compare(island.open, true)
             const panel = findChild(island, "homePanel")
             compare(panel.tab, "updates")
-            compare(findChild(island, "updatesTitle").text, "2 updates waiting")
-            tryVerify(() => findChild(island, "updateRow1") !== null)
-            let asked = 0
-            island.upgradeRequested.connect(() => asked++)
+            compare(findChild(island, "updatesStatus").text, "2 updates")
+            compare(findChild(island, "aurStatus").text, "1 update")
+            tryVerify(() => findChild(island, "updatesRow1") !== null)
+            tryVerify(() => findChild(island, "aurRow0") !== null)
+            const asked = []
+            island.upgradeRequested.connect(() => asked.push("official"))
+            island.aurUpgradeRequested.connect(() => asked.push("aur"))
             wait(Qt.styleHints.mouseDoubleClickInterval + 50)
             mouseClick(findChild(island, "updatesUpgrade"))
-            compare(asked, 1)
+            compare(asked, ["official"])
+            compare(island.open, false)
+        }
+
+        function test_updates_tab_keeps_the_aur_apart() {
+            const { island } = make(null)
+            island.updates = 0
+            island.aurUpdates = 1
+            island.aurPackages = [{ name: "foo-bin", from: "1.0-1", to: "1.1-1", link: "https://example.org/diff", diff: true },
+                                  { name: "bar", from: "1-1", to: "2-1", link: "https://example.org/log", diff: false }]
+            island.requestedTab = "updates"
+            island.open = true
+            tryVerify(() => findChild(island, "aurStatus") !== null)
+            compare(findChild(island, "aurStatus").text, "needs paru or yay")
+            tryVerify(() => findChild(island, "aurLink1") !== null)
+            compare(findChild(island, "aurLink0").text, "Diff")
+            compare(findChild(island, "aurLink1").text, "History")
+            island.aurHelper = true
+            compare(findChild(island, "aurStatus").text, "1 update")
+            compare(findChild(island, "updatesStatus").text, "up to date")
+            compare(findChild(island, "updatesUpgrade").visible, false)
+            const asked = []
+            island.upgradeRequested.connect(() => asked.push("official"))
+            island.aurUpgradeRequested.connect(() => asked.push("aur"))
+            const button = findChild(island, "aurUpgrade")
+            tryCompare(button, "visible", true)
+            tryVerify(() => island.width === island.size.w && island.height === island.size.h)
+            mouseClick(button)
+            compare(asked, ["aur"])
             compare(island.open, false)
         }
 

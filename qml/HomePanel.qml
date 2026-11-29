@@ -85,9 +85,15 @@ Item {
     property var notes: null
     // TodoStore for the To-Do tab.
     property var todos: null
+    // UpdatesWatcher's, for the Updates tab.
+    property int updates: -1
     property var updatePackages: []
+    property int aurUpdates: -1
+    property var aurPackages: []
+    property bool aurHelper: false
     property var btDevices: []
     signal upgradeRequested()
+    signal aurUpgradeRequested()
     property var shelf: []
     property bool showJoin: true
     property var links: []
@@ -578,8 +584,14 @@ Item {
             anchors.fill: parent
             active: panel.tab === "updates"
             sourceComponent: UpdatesTab {
+                count: panel.updates
                 packages: panel.updatePackages
+                aurCount: panel.aurUpdates
+                aurPackages: panel.aurPackages
+                aurHelper: panel.aurHelper
                 onUpgradeRequested: panel.upgradeRequested()
+                onAurUpgradeRequested: panel.aurUpgradeRequested()
+                onLinkRequested: url => panel.linkRequested(url)
             }
         }
         Loader {

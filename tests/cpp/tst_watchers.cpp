@@ -487,11 +487,78 @@ private Q_SLOTS:
         QVERIFY(UpdatesWatcher::parseList("").isEmpty());
     }
 
-    void testUpgradeCommand()
+    void testUpdatesAur()
     {
-        QCOMPARE(UpdatesWatcher::upgradeCommand(true, true), QStringList({QStringLiteral("paru"), QStringLiteral("-Syu")}));
-        QCOMPARE(UpdatesWatcher::upgradeCommand(false, true), QStringList({QStringLiteral("yay"), QStringLiteral("-Syu")}));
-        QCOMPARE(UpdatesWatcher::upgradeCommand(false, false), QStringList({QStringLiteral("sudo"), QStringLiteral("pacman"), QStringLiteral("-Syu")}));
+        // With and without yay's age after the version.
+        const auto list = UpdatesWatcher::parseAur(0, "foo-bin 1.0-1 -> 1.1-1 [2d]\nbar-git r5.abc-1 -> r6.def-1\n", "");
+        QVERIFY(list);
+        QCOMPARE(list->size(), 2);
+        QCOMPARE(list->at(0).toMap().value(QStringLiteral("name")).toString(), QStringLiteral("foo-bin"));
+        QCOMPARE(list->at(0).toMap().value(QStringLiteral("to")).toString(), QStringLiteral("1.1-1"));
+        QCOMPARE(list->at(1).toMap().value(QStringLiteral("to")).toString(), QStringLiteral("r6.def-1"));
+        // Nothing to update, then a failed check: both exit 1.
+        const auto none = UpdatesWatcher::parseAur(1, "", "\n");
+        QVERIFY(none && none->isEmpty());
+        QVERIFY(!UpdatesWatcher::parseAur(1, "", " -> request failed: no such host\n"));
+        QVERIFY(!UpdatesWatcher::parseAur(2, "", ""));
+    }
+
+    void testAurLink()
+    {
+        const QString seen(40, QLatin1Char('a'));
+        QCOMPARE(UpdatesWatcher::aurLink(QStringLiteral("foo-bin"), seen),
+                 QStringLiteral("https://aur.archlinux.org/cgit/aur.git/diff/?h=foo-bin&id2=") + seen);
+        // A plain + would be read as a space.
+        QCOMPARE(UpdatesWatcher::aurLink(QStringLiteral("foo++"), seen),
+                 QStringLiteral("https://aur.archlinux.org/cgit/aur.git/diff/?h=foo%2B%2B&id2=") + seen);
+        // Never reviewed, or not a commit.
+        for (const QString &none : {QString(), QStringLiteral("ref: refs/heads/master"), seen + QStringLiteral("&x")})
+            QCOMPARE(UpdatesWatcher::aurLink(QStringLiteral("foo-bin"), none), QStringLiteral("https://aur.archlinux.org/cgit/aur.git/log/?h=foo-bin"));
+    }
+
+    void testUpdateSources()
+    {
+        QCOMPARE(UpdatesWatcher::aurSource(QStringLiteral("foo++")), QStringLiteral("https://aur.archlinux.org/cgit/aur.git/plain/PKGBUILD?h=foo%2B%2B"));
+        const QString arch = QStringLiteral("https://gitlab.archlinux.org/archlinux/packaging/packages/");
+        // Tags have no : or ~, and a + is safest encoded.
+        QCOMPARE(UpdatesWatcher::officialLink(QStringLiteral("mesa"), QStringLiteral("1:26.2.5-1"), QStringLiteral("1:26.3~rc1+r2-1")),
+                 arch + QStringLiteral("mesa/-/compare/1-26.2.5-1...1-26.3.rc1%2Br2-1"));
+        QCOMPARE(UpdatesWatcher::officialSource(QStringLiteral("mesa"), QStringLiteral("1:26.2.6-1")), arch + QStringLiteral("mesa/-/raw/1-26.2.6-1/.SRCINFO"));
+        for (const auto &[base, project] : {std::pair("libsigc++", "libsigcplusplus"), {"gtk2+extra", "gtk2-extra"}, {"tree", "unix-tree"}, {"python-sentry_sdk", "python-sentry_sdk"}})
+            QCOMPARE(UpdatesWatcher::officialSource(QLatin1String(base), QStringLiteral("1-1")), arch + QLatin1String(project) + QStringLiteral("/-/raw/1-1/.SRCINFO"));
+    }
+
+    void testUpgradeScripts()
+    {
+        const QString yay = UpdatesWatcher::upgradeScript(QStringLiteral("yay"));
+        QVERIFY(yay.startsWith(QStringLiteral("if ! yay -Syu --repo --sudoloop --noconfirm; then\n")));
+        // Only Enter runs it again, and then it asks.
+        QVERIFY(yay.contains(QStringLiteral(" &&\n        { yay -Syu --repo || read ")));
+        const QString pacman = UpdatesWatcher::upgradeScript(QString());
+        QVERIFY(pacman.startsWith(QStringLiteral("if ! sudo pacman -Syu --noconfirm; then\n")));
+        QVERIFY(pacman.contains(QStringLiteral(" &&\n        { sudo pacman -Syu || read ")));
+
+        // AUR updates always ask, and don't start with a password from before.
+        const QString aur = UpdatesWatcher::aurUpgradeScript(QStringLiteral("paru"));
+        QVERIFY(aur.startsWith(QStringLiteral("sudo -k\nparu -Sua\n")));
+        QVERIFY(!aur.contains(QStringLiteral("noconfirm")) && !aur.contains(QStringLiteral("sudoloop")));
+
+        // Konsole and systemd-run would fill in variables, and nothing forces a conflict.
+        for (const QString &script : {yay, pacman, aur}) {
+            QVERIFY(!script.contains(QLatin1Char('$')));
+            QVERIFY(!script.contains(QStringLiteral("--ask")) && !script.contains(QStringLiteral("--overwrite")));
+        }
+    }
+
+    void testUpgradeTerminal()
+    {
+        const QStringList terminal = UpdatesWatcher::terminalCommand(QStringLiteral("a b"), false);
+        QCOMPARE(terminal, QStringList({QStringLiteral("konsole"), QStringLiteral("--separate"), QStringLiteral("-e"),
+                                        QStringLiteral("bash"), QStringLiteral("-c"), QStringLiteral("a b")}));
+        const QStringList unit = UpdatesWatcher::terminalCommand(QStringLiteral("a b"), true);
+        QCOMPARE(unit.first(), QStringLiteral("systemd-run"));
+        QVERIFY(!unit.contains(QStringLiteral("--scope")));
+        QCOMPARE(unit.mid(unit.indexOf(QStringLiteral("konsole"))), terminal);
     }
 };
 

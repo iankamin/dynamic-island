@@ -149,6 +149,34 @@ Item {
         anchors.baselineOffset: (parent ? parent.height - island.chipHeight : 0) / 2 + island.textBaseline
         font.pointSize: island.textPoints
     }
+    // A number of updates. Clicking it, or the icon before it, opens their list.
+    component UpdateCount: Item {
+        id: updateCount
+        property string name
+        property int count: 0
+        anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+        width: updateCountText.implicitWidth
+        height: island.chipHeight
+        PillText {
+            id: updateCountText
+            objectName: updateCount.name
+            text: updateCount.count || ""
+            color: palette.windowText
+            font.weight: Font.DemiBold
+            font.features: { "tnum": 1 }
+        }
+        MouseArea {
+            objectName: updateCount.name + "Area"
+            anchors.fill: parent
+            anchors.margins: -8
+            anchors.leftMargin: -island.px(28)
+            cursorShape: Qt.PointingHandCursor
+            onClicked: {
+                island.requestedTab = "updates"
+                island.open = true
+            }
+        }
+    }
     property int cornerRadius: 12
     property int earSize: 8
     // Floating capsule instead of a notch joined to the top edge.
@@ -256,12 +284,18 @@ Item {
     }
     // A long Activity name is cut short instead of stretching the pill.
     readonly property int activityNameWidth: Math.min(Math.ceil(activityMetrics.advanceWidth) + 2, px(110))
-    // Repo packages waiting for an update; -1 while unknown. updatePackages lists them.
+    // Official packages waiting for an update; -1 while unknown. updatePackages lists them.
     property int updates: -1
     property var updatePackages: []
+    // The same for AUR packages, and whether there's a helper (paru or yay) to update them with.
+    property int aurUpdates: -1
+    property var aurPackages: []
+    property bool aurHelper: false
+    readonly property int updateCounts: L.updateCounts(glance)
     // Connected Bluetooth devices (BluetoothWatcher.devices).
     property var btDevices: []
     signal upgradeRequested()
+    signal aurUpgradeRequested()
     // A file URL, or "builtin:<name>" for one of IdleArt's animations.
     property string idleAnimation: "builtin:aurora"
     property bool animateOnHoverOnly: true
@@ -275,7 +309,7 @@ Item {
         return L.idleGlance({
             now: now(), show: glances, event: next.length ? next[0] : null,
             battery: battery, charging: charging,
-            temperature: weather ? weather.temperature : NaN, updates: updates, devices: btDevices,
+            temperature: weather ? weather.temperature : NaN, updates: updates, aurUpdates: aurUpdates, devices: btDevices,
             todo: todos && todos.nextOpen && todos.nextOpen.id ? todos.nextOpen : null,
             activity: kdeActivity, desktops: pagerDesktops, volumes: volumeOutputs
         })
@@ -419,8 +453,8 @@ Item {
                     : glance.kind === "todo" ? Math.max(idleWidth, px(250))
                     : glance.kind === "deviceLow" ? Math.max(idleWidth, px(230))
                     : glance.kind === "batteryLow" ? Math.max(idleWidth, px(150))
-                    : glance.kind === "clock" && glance.showBattery && glance.showTime && glance.showWeather ? Math.max(idleWidth, px(200)) + (glance.updates > 0 ? px(44) : 0)
-                    : glance.kind === "clock" && glance.updates > 0 ? idleWidth + px(44)
+                    : glance.kind === "clock" && glance.showBattery && glance.showTime && glance.showWeather ? Math.max(idleWidth, px(200)) + updateCounts * px(44)
+                    : glance.kind === "clock" ? idleWidth + updateCounts * px(44)
                     : idleWidth) + indicatorWidth + historyChipWidth, h: barHeight, r: cornerRadius },
         compact: { w: compactPillWidth + indicatorWidth, h: barHeight, r: cornerRadius },
         // Music is wider for its previous / play-pause / next buttons.
@@ -787,7 +821,7 @@ Item {
             }
             Rectangle {
                 visible: parent.kind === "clock" && island.glance.showActivity
-                         && (island.glance.showDesktops || island.glance.showTime || island.glance.showWeather || island.glance.updates > 0)
+                         && (island.glance.showDesktops || island.glance.showTime || island.glance.showWeather || island.updateCounts > 0)
                 anchors.verticalCenter: parent.verticalCenter
                 width: 1
                 height: island.chipHeight
@@ -843,7 +877,7 @@ Item {
             }
             Rectangle {
                 visible: parent.kind === "clock" && island.glance.showDesktops
-                         && (island.glance.showTime || island.glance.showWeather || island.glance.updates > 0)
+                         && (island.glance.showTime || island.glance.showWeather || island.updateCounts > 0)
                 anchors.verticalCenter: parent.verticalCenter
                 width: 1
                 height: island.chipHeight
@@ -884,7 +918,7 @@ Item {
                 font.features: { "tnum": 1 }
             }
             Rectangle {
-                visible: parent.kind === "clock" && island.glance.updates > 0 && (island.glance.showTime || island.glance.showWeather)
+                visible: parent.kind === "clock" && island.updateCounts > 0 && (island.glance.showTime || island.glance.showWeather)
                 anchors.verticalCenter: parent.verticalCenter
                 width: 1
                 height: island.chipHeight
@@ -901,38 +935,40 @@ Item {
                 color: palette.windowText
                 isMask: true
             }
-            Item {
+            UpdateCount {
+                name: "glanceUpdates"
                 visible: parent.kind === "clock" && island.glance.updates > 0
+                count: island.glance.updates || 0
+            }
+            // AUR updates: a "!" in a circle, then how many.
+            Rectangle {
+                objectName: "glanceAurIcon"
+                visible: parent.kind === "clock" && island.glance.aurUpdates > 0
                 anchors.verticalCenter: parent.verticalCenter
-                width: updatesCount.implicitWidth
-                height: island.chipHeight
+                width: island.fit(14)
+                height: width
+                radius: width / 2
+                color: "transparent"
+                border.width: Math.max(1, Math.round(width / 12))
+                border.color: palette.windowText
                 PillText {
-                    id: updatesCount
-                    objectName: "glanceUpdates"
-                    text: island.glance.updates || ""
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "!"
                     color: palette.windowText
-                    font.weight: Font.DemiBold
-                    font.features: { "tnum": 1 }
+                    font.weight: Font.Bold
                 }
-                // Opens the list of updates; covers the icon before the count too.
-                MouseArea {
-                    objectName: "glanceUpdatesArea"
-                    anchors.fill: parent
-                    anchors.margins: -8
-                    anchors.leftMargin: -island.px(28)
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        island.requestedTab = "updates"
-                        island.open = true
-                    }
-                }
+            }
+            UpdateCount {
+                name: "glanceAurUpdates"
+                visible: parent.kind === "clock" && island.glance.aurUpdates > 0
+                count: island.glance.aurUpdates || 0
             }
 
             // The volume of each output with something playing, when there's more than one.
             Rectangle {
                 visible: parent.kind === "clock" && island.glance.showVolumes
                          && (island.glance.showActivity || island.glance.showDesktops || island.glance.showTime
-                             || island.glance.showWeather || island.glance.updates > 0)
+                             || island.glance.showWeather || island.updateCounts > 0)
                 anchors.verticalCenter: parent.verticalCenter
                 width: 1
                 height: island.chipHeight
@@ -1703,11 +1739,19 @@ Item {
             clipboard: island.clipboard
             notes: island.notes
             todos: island.todos
+            updates: island.updates
             updatePackages: island.updatePackages
+            aurUpdates: island.aurUpdates
+            aurPackages: island.aurPackages
+            aurHelper: island.aurHelper
             btDevices: island.btDevices
             onUpgradeRequested: {
                 island.open = false
                 island.upgradeRequested()
+            }
+            onAurUpgradeRequested: {
+                island.open = false
+                island.aurUpgradeRequested()
             }
             lyrics: island.lyrics
             holidays: island.holidays

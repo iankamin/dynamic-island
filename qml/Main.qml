@@ -468,8 +468,12 @@ Window {
         onDesktopPicked: id => desktopWatcher.switchTo(id)
         updates: updatesWatcher.count
         updatePackages: updatesWatcher.packages
+        aurUpdates: updatesWatcher.aurCount
+        aurPackages: updatesWatcher.aurPackages
+        aurHelper: updatesWatcher.aurHelper
         btDevices: btWatcher.devices
         onUpgradeRequested: updatesWatcher.upgrade()
+        onAurUpgradeRequested: updatesWatcher.upgradeAur()
         idleAnimation: prefs.idle.animation || "builtin:aurora"
         animateOnHoverOnly: prefs.idle.animateOnHoverOnly
         userIdle: SystemStatus.userIdle

@@ -20,6 +20,7 @@ https://github.com/user-attachments/assets/41d47ead-64d6-4dfa-99cd-7c2cd56dae01
 - Cover art and a small level meter that follows the sound while music plays, or the countdown while a timer runs. With both, it switches between them, and a touchpad swipe switches by hand. The song title in the middle gives way to the line being sung when LRCLIB has timed lyrics for it: the words sit centred and the notch grows to fit the line, scrolling only when it would outgrow the screen (Settings → Behaviour).
 - Point at the battery ring for the charge, whether it's charging, and the time until full or empty. On a laptop with more than one battery, the ring shows the charge of all of them together, and pointing at it lists the total and each battery.
 - When nothing is going on, it shows a glance (an event starting soon, low battery on the laptop or a Bluetooth device, your next To-Do task with a circle to tick it off, the time, the weather, how many system updates are waiting, off by default; click the count to see the packages and update them in a terminal; the time also comes with your current Activity (click it for KDE's Activity switcher) and a pager: a grey pill per virtual desktop, the current one in the accent colour, click one to switch to it) or an animation: aurora, wave, fireflies, a pixel cat, or your own GIF or WebP.
+- With paru or yay, AUR updates have their own count, after a ! in a circle. The list shows official updates on the left and AUR ones on the right, each with its own button. Update now only asks for your password: every other question gets its default answer, so it stops at a conflict instead of removing anything, and can then be run again with the questions. It still makes the replacements Arch asks for. AUR Update asks all of paru's or yay's questions, so you can review the changes first. Diff opens what has changed: on Arch's GitLab for official packages, and since your last review on the AUR website for AUR ones, or History when there's no review to compare with. A red SKIPS CHECKSUM marks packages whose build file skips a download's checksum, apart from signature files in official ones, and CHECKSUM UNKNOWN means it couldn't be read. To find out, the open list fetches those files from Arch's GitLab and the AUR as their rows are shown. Checking for AUR updates sends the AUR the names of the packages that aren't from your pacman repos.
 - While a download, copy or extraction runs, it takes a turn too: the file name or "3 jobs", the combined percent and a thin line filling along the bottom. Point at it to see each job and its time left. On the music and timer turns, a small blue chip shows jobs are running.
 - Scroll up or down on it to change the volume (Settings → Behaviour can turn that off while it's idle), or the minutes left while the timer shows. Middle-click plays or pauses.
 - Point at it to see the song title and a seek bar you can drag. Click it, or press Meta+N from anywhere, to open the panel. Meta+N again or Esc closes it. With the panel open from the keyboard, 1–9 or Tab switch tabs, Space plays or pauses and ←/→ seek 5 seconds. Meta+Shift+V opens clipboard history with the search box ready. Both keys can be changed in System Settings → Shortcuts → Dynamic Island; to use Meta+V for clipboard history, first take it off Plasma's own clipboard popup there.
@@ -63,26 +64,42 @@ The panel has buttons for battery (click it for the next power profile: power sa
 Packages on Arch:
 
 ```sh
-sudo pacman -S --needed cmake ninja qt6-base qt6-declarative qt6-shadertools \
+sudo pacman -S --needed git base-devel cmake ninja qt6-base qt6-declarative qt6-shadertools \
     layer-shell-qt kirigami kcalendarcore kguiaddons kconfig kidletime kglobalaccel kwindowsystem \
     plasma-workspace plasma-pa wireplumber networkmanager bluez-utils spectacle
 ```
 
-The quick buttons call `wpctl`, `nmcli`, `bluetoothctl`, `spectacle` and `loginctl`.
+The quick buttons call `wpctl`, `nmcli`, `bluetoothctl`, `spectacle` and `loginctl`. Updates run in Konsole (`konsole`), and counting system updates needs `pacman-contrib`.
 
-## Build and run
+## Install
+
+With the packages above installed, download the source code:
+
+```sh
+git clone https://github.com/iankamin/dynamic-island.git
+cd dynamic-island
+```
+
+Build it:
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_INSTALL_PREFIX="$HOME/.local"
 cmake --build build
-./build/dynamic-island
 ```
 
-To install it and add it to the app menu:
+Install it and add it to the app menu. It's only installed for you, so this doesn't need `sudo`:
 
 ```sh
 cmake --install build
 ```
+
+Then open Dynamic Island from the app menu, or start it with:
+
+```sh
+~/.local/bin/dynamic-island
+```
+
+Keep the `dynamic-island` folder, as updates are downloaded and built there. To try a build without installing it, quit the island and run `./build/dynamic-island`.
 
 The app icon's pill follows the accent colour. For that, the island keeps its own copy of the icon in `~/.local/share/icons/hicolor/scalable/apps`.
 

@@ -449,7 +449,9 @@ function idleGlance(o) {
         return { kind: "none" }
     const time = String(o.now.getHours()).padStart(2, "0") + ":" + String(o.now.getMinutes()).padStart(2, "0")
     const updates = o.show.updates && o.updates > 0 ? o.updates : 0
-    return { kind: "clock", time: time, showTime: showTime, showWeather: showWeather, showBattery: showBattery, updates: updates,
+    const aurUpdates = o.show.updates && o.aurUpdates > 0 ? o.aurUpdates : 0
+    return { kind: "clock", time: time, showTime: showTime, showWeather: showWeather, showBattery: showBattery,
+             updates: updates, aurUpdates: aurUpdates,
              showActivity: showActivity, showDesktops: showDesktops, showVolumes: showVolumes }
 }
 
@@ -504,6 +506,55 @@ function pagerWidth(desktops, scale) {
     return desktops.reduce((w, d) => w + pagerPillWidth(d.number, scale), 0) + Math.max(0, desktops.length - 1) * PAGER_GAP
 }
 
+// How many update counts a glance shows: official and AUR packages have one each.
+function updateCounts(glance) {
+    return (glance.updates > 0 ? 1 : 0) + (glance.aurUpdates > 0 ? 1 : 0)
+}
+
+// What the Updates tab says beside a heading; count is -1 before the first answer.
+function updatesText(count) {
+    return count < 0 ? "not checked yet" : count === 0 ? "up to date" : count === 1 ? "1 update" : count + " updates"
+}
+
+// Whether a build file skips a download's checksum: "skips", "ok", or "failed" for anything that
+// isn't one, like the sign-in page Arch's GitLab gives for a missing file.
+// The PKGBUILD for AUR packages: it's what runs, and the .SRCINFO beside it may say something else.
+// Without running it there's no telling which download a SKIP is for, so any counts.
+function pkgbuildChecksums(text) {
+    if (!/^\s*pkg(name|base)=/m.test(text || ""))
+        return "failed"
+    const code = text.split("\n").filter(line => !/^\s*#/.test(line)).join("\n")
+    return /(^|[\s(='"])SKIP($|[\s)'"])/m.test(code) ? "skips" : "ok"
+}
+
+// The .SRCINFO for official packages, which lists each kind of checksum in the same order as the
+// downloads. One kind is enough. A signature's own checksum is always skipped, so it doesn't count.
+function srcinfoChecksums(text) {
+    if (!/^pkgbase = /m.test(text || ""))
+        return "failed"
+    const sources = {}, sums = {}
+    for (const line of text.split("\n")) {
+        const m = /^\s*(source|(?:md5|sha1|sha224|sha256|sha384|sha512|b2|ck)sums)(_\w+)? = (.+?)\s*$/.exec(line)
+        if (!m)
+            continue
+        const arch = m[2] || ""
+        if (m[1] === "source") {
+            sources[arch] = (sources[arch] || []).concat(m[3])
+        } else {
+            sums[arch] = sums[arch] || {}
+            sums[arch][m[1]] = (sums[arch][m[1]] || []).concat(m[3])
+        }
+    }
+    const skipped = (arch, i) => Object.values(sums[arch] || {}).every(kind => !kind[i] || kind[i] === "SKIP")
+    const signature = source => /\.(sig|sign|asc)$/.test(source.replace(/[?#].*$/, ""))
+    return Object.keys(sources).some(arch => sources[arch].some((s, i) => !signature(s) && skipped(arch, i))) ? "skips" : "ok"
+}
+
+// What the Updates tab says about that. Never nothing when it isn't known: that would look safe.
+function checksumText(state) {
+    return { skips: "SKIPS CHECKSUM", checking: "Checking…", failed: "CHECKSUM UNKNOWN" }[state] || ""
+}
+
 // The least width for a clock glance: its row, and the battery ring at the right end when there
 // is one. The row then sits shift px left of the middle.
 function clockRoom(rowWidth, ring, shift) {
@@ -532,8 +583,9 @@ function workspaceRoom(glance, nameWidth, desktops, volumes, scale) {
         groups.push(px(40))
     if (glance.showWeather)
         groups.push(px(16) + px(7) + px(32))
-    if (glance.updates > 0)
-        groups.push(px(16) + px(7) + px(24))
+    const counts = updateCounts(glance)
+    if (counts > 0)
+        groups.push(counts * (px(16) + px(7) + px(24)) + (counts - 1) * px(7))
     if (glance.showVolumes)
         groups.push(volumes * px(VOLUME_WIDTH) + (volumes - 1) * px(VOLUME_GAP))
     return Math.ceil(groups.reduce((a, b) => a + b, 0)) + (groups.length - 1) * (2 * px(7) + 1) + px(glance.showBattery ? 56 : 32)

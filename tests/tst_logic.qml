@@ -251,6 +251,26 @@ TestCase {
         compare(g({ updates: 7 }).updates, 0)
         compare(g({ updates: 7, show: Object.assign({}, all, { updates: true }) }).updates, 7)
         compare(g({ updates: -1, show: Object.assign({}, all, { updates: true }) }).updates, 0)
+        compare(g({ aurUpdates: 2 }).aurUpdates, 0)
+        compare(g({ aurUpdates: 2, show: Object.assign({}, all, { updates: true }) }).aurUpdates, 2)
+        compare(L.updateCounts({ kind: "none" }), 0)
+        compare(L.updateCounts({ updates: 4, aurUpdates: 2 }), 2)
+        const pkgbuild = sums => "# sha256sums=('SKIP')\npkgname=foo\nsource=(a b)\nsha256sums=(" + sums + ")\nSKIP_TESTS=1\n"
+        compare(L.pkgbuildChecksums(pkgbuild("'12ab' '34cd'")), "ok")
+        for (const sums of ["'12ab' 'SKIP'", "'12ab'\n  SKIP", "\"SKIP\""])
+            compare(L.pkgbuildChecksums(pkgbuild(sums)), "skips", sums)
+        const srcinfo = lines => "pkgbase = foo\n" + lines.map(l => "\t" + l).join("\n") + "\n\npkgname = foo\n"
+        compare(L.srcinfoChecksums(srcinfo(["source = https://example.org/a.tar.gz", "sha256sums = 12ab"])), "ok")
+        compare(L.srcinfoChecksums(srcinfo(["source = git+https://example.org/a.git", "sha256sums = SKIP"])), "skips")
+        // A signature's own checksum doesn't matter, and one kind of checksum is enough.
+        compare(L.srcinfoChecksums(srcinfo(["source = a.tar.gz", "source = a.tar.gz.sig", "sha256sums = 12ab", "sha256sums = SKIP"])), "ok")
+        compare(L.srcinfoChecksums(srcinfo(["source = a", "md5sums = SKIP", "b2sums = 12ab"])), "ok")
+        compare(L.srcinfoChecksums(srcinfo(["source = a", "sha256sums = 12ab", "source_x86_64 = b", "sha256sums_x86_64 = SKIP"])), "skips")
+        // Whatever isn't a build file is never "ok".
+        for (const text of [null, "", "<!DOCTYPE html><title>Sign in</title>"])
+            compare([L.pkgbuildChecksums(text), L.srcinfoChecksums(text)], ["failed", "failed"])
+        compare(["skips", "checking", "failed", "ok", ""].map(L.checksumText), ["SKIPS CHECKSUM", "Checking…", "CHECKSUM UNKNOWN", "", ""])
+        compare([-1, 0, 1, 5].map(L.updatesText), ["not checked yet", "up to date", "1 update", "5 updates"])
         compare(g({ show: { events: true, battery: true, time: false, weather: false } }).kind, "clock")
         compare(g({ show: { events: true, battery: false, time: false, weather: false } }).kind, "none")    }
 

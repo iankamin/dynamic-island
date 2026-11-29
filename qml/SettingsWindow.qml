@@ -717,18 +717,21 @@ QQC.ApplicationWindow {
                             onToggled: win.prefs.idle.mode = modelData.key
                         }
                     }
+                    // As on the island, from left to right.
                     QQC.CheckBox {
+                        objectName: "idleActivity"
                         visible: win.prefs.idle.mode === "glances"
                         Kirigami.FormData.label: "Glances:"
-                        text: "Events starting in 30 minutes or less"
-                        checked: win.prefs.idle.events
-                        onToggled: win.prefs.idle.events = checked
+                        text: "Current Activity"
+                        checked: win.prefs.idle.activity
+                        onToggled: win.prefs.idle.activity = checked
                     }
                     QQC.CheckBox {
+                        objectName: "idleDesktops"
                         visible: win.prefs.idle.mode === "glances"
-                        text: "Battery (warns at 15% or less)"
-                        checked: win.prefs.idle.battery
-                        onToggled: win.prefs.idle.battery = checked
+                        text: "Virtual desktops (click one to switch to it)"
+                        checked: win.prefs.idle.desktops
+                        onToggled: win.prefs.idle.desktops = checked
                     }
                     QQC.CheckBox {
                         visible: win.prefs.idle.mode === "glances"
@@ -749,31 +752,31 @@ QQC.ApplicationWindow {
                         onToggled: win.prefs.idle.updates = checked
                     }
                     QQC.CheckBox {
-                        visible: win.prefs.idle.mode === "glances"
-                        text: "Next task from the To-Do list"
-                        checked: win.prefs.idle.todo
-                        onToggled: win.prefs.idle.todo = checked
-                    }
-                    QQC.CheckBox {
-                        objectName: "idleActivity"
-                        visible: win.prefs.idle.mode === "glances"
-                        text: "Current Activity"
-                        checked: win.prefs.idle.activity
-                        onToggled: win.prefs.idle.activity = checked
-                    }
-                    QQC.CheckBox {
-                        objectName: "idleDesktops"
-                        visible: win.prefs.idle.mode === "glances"
-                        text: "Virtual desktops (click one to switch to it)"
-                        checked: win.prefs.idle.desktops
-                        onToggled: win.prefs.idle.desktops = checked
-                    }
-                    QQC.CheckBox {
                         objectName: "idleVolumes"
                         visible: win.prefs.idle.mode === "glances"
                         text: "Volume of each output, when more than one is playing"
                         checked: win.prefs.idle.volumes
                         onToggled: win.prefs.idle.volumes = checked
+                    }
+                    QQC.CheckBox {
+                        visible: win.prefs.idle.mode === "glances"
+                        text: "Battery (warns at 15% or less)"
+                        checked: win.prefs.idle.battery
+                        onToggled: win.prefs.idle.battery = checked
+                    }
+                    // These take the whole row's place; the first one wins.
+                    QQC.CheckBox {
+                        visible: win.prefs.idle.mode === "glances"
+                        Kirigami.FormData.label: "Shown instead of them:"
+                        text: "Events starting in 30 minutes or less"
+                        checked: win.prefs.idle.events
+                        onToggled: win.prefs.idle.events = checked
+                    }
+                    QQC.CheckBox {
+                        visible: win.prefs.idle.mode === "glances"
+                        text: "Next task from the To-Do list"
+                        checked: win.prefs.idle.todo
+                        onToggled: win.prefs.idle.todo = checked
                     }
                     QQC.ComboBox {
                         id: artPicker
