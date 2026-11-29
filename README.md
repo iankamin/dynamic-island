@@ -73,29 +73,21 @@ The quick buttons call `wpctl`, `nmcli`, `bluetoothctl`, `spectacle` and `loginc
 
 ## Install
 
-With the packages above installed, download the source code:
+With the packages above installed:
 
 ```sh
+# Downloads Source Code
 git clone https://github.com/iankamin/dynamic-island.git
 cd dynamic-island
-```
 
-Build it:
-
-```sh
+# Build it Locally
 cmake -S . -B build -G Ninja -DCMAKE_INSTALL_PREFIX="$HOME/.local"
 cmake --build build
-```
 
-Install it and add it to the app menu. It's only installed for you, so this doesn't need `sudo`:
-
-```sh
+# Install it and add it to the app menu
 cmake --install build
-```
 
-Then open Dynamic Island from the app menu, or start it with:
-
-```sh
+# Run Program
 ~/.local/bin/dynamic-island
 ```
 
