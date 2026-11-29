@@ -1,6 +1,7 @@
 // Loaded into KWin by the island (src/fullscreenwatcher.cpp). Reports the active window's
 // screen and full-screen state, so the island knows when a game or film covers it, and keeps the
-// island above Plasma's panels. It also turns the network widget's window into a popup.
+// island above Plasma's panels. It also turns the network widget's window into a popup, and opens
+// Plasma's clipboard popup where the island's panel opens.
 const SERVICE = "io.github.alnyz.DynamicIsland";
 const PATH = "/FullScreen";
 const IFACE = "io.github.alnyz.DynamicIsland.FullScreen";
@@ -62,6 +63,27 @@ function closePopupFor(w) {
 }
 
 workspace.windowAdded.connect(adoptPopup);
+
+// Plasma's clipboard popup (Meta+V, or Manage in Plasma in the island) opens at the pointer. Here it
+// opens where the island's panel does, as wide but taller. Only its title tells it apart from
+// Plasma's other popups, so this works with Plasma in English.
+const PANEL_WIDTH = 860;
+const PANEL_TOP = 6;
+const CLIPBOARD_HEIGHT = 0.6;
+
+function placeClipboard(w) {
+    if (!w || !w.appletPopup || w.caption !== "Clipboard Popup" || !String(w.resourceClass).endsWith("plasmashell"))
+        return;
+    const island = workspace.stackingOrder.find(o => o.dock && o.resourceClass === "dynamic-island");
+    if (!island || !island.output)
+        return;
+    const screen = island.output.geometry;
+    const width = Math.min(PANEL_WIDTH, screen.width);
+    w.frameGeometry = { x: Math.round(screen.x + (screen.width - width) / 2), y: screen.y + PANEL_TOP,
+                        width: width, height: Math.round(screen.height * CLIPBOARD_HEIGHT) };
+}
+
+workspace.windowAdded.connect(placeClipboard);
 
 function onActivated(w) {
     closePopupFor(w);

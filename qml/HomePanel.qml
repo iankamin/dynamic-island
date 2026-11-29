@@ -489,7 +489,7 @@ Item {
                 items: panel.clipboard.items
                 readOnly: !!panel.clipboard.readOnly
                 saveNote: panel.notes ? text => panel.notes.write(panel.notes.newId(), text) : null
-                // Closed first: Plasma's popup opens at the pointer, where the panel would cover it.
+                // Closed first: Plasma's popup opens in the panel's place (data/kwin/fullscreen.js).
                 onManageRequested: {
                     const clipboard = panel.clipboard
                     panel.closeRequested()
