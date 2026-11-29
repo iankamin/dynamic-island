@@ -49,6 +49,10 @@ Window {
         location: "file://" + AppConfig.path
     }
 
+    // The app icon's pill follows the accent colour; also at startup, as installing puts back the default.
+    readonly property string iconAccent: prefs.style.accent
+    onIconAccentChanged: AppConfig.writeIcon(iconAccent)
+
     BlurSettings { id: blurSettings }
 
     SettingsWindow {
@@ -587,6 +591,7 @@ Window {
     }
 
     Component.onCompleted: {
+        AppConfig.writeIcon(iconAccent)
         // The first To-Do version's list, moved over once.
         todoStore.importLegacy()
         updateInputRegion()

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QColor>
 #include <QObject>
 #include <qqmlintegration.h>
 
@@ -23,6 +24,13 @@ public:
 
     static QString defaultPath();
     static QString autostartPath();
+
+    // An icon file can't follow the accent by itself, so the island keeps its own copy in that
+    // colour, in the user's icon folder. Returns whether the file changed.
+    Q_INVOKABLE bool writeIcon(const QColor &accent);
+    static QString iconPath();
+    // The icon with its pill in this colour instead of the default accent.
+    static QByteArray tintIcon(QByteArray svg, const QColor &accent);
 
 Q_SIGNALS:
     void autostartChanged();

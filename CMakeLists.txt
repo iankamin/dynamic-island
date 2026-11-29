@@ -23,6 +23,7 @@ qt_add_qml_module(dynamic-island
     QML_FILES qml/Main.qml qml/logic.js qml/PlayerSource.qml qml/MprisPlayers.qml qml/Bars.qml qml/Island.qml qml/ControlButton.qml qml/CoverArt.qml qml/MusicPlayer.qml qml/HomePanel.qml qml/TimerModel.qml qml/TimerCard.qml qml/QuickButtons.qml qml/weather.js qml/WeatherSource.qml qml/WeatherCard.qml qml/MonthCalendar.qml qml/UpNext.qml qml/MusicCard.qml qml/Prefs.qml qml/Tape.qml qml/TimerTab.qml qml/Pill.qml qml/PixelCat.qml qml/IdleArt.qml qml/VolumeSlider.qml qml/Mixer.qml qml/SoundSource.qml qml/SettingsWindow.qml qml/ClipboardTab.qml qml/NotesTab.qml qml/AlertView.qml qml/ShelfTab.qml qml/QuickLinksTab.qml qml/ColorTab.qml qml/JobsModel.qml qml/NotificationHistory.qml qml/NotificationsTab.qml qml/TodoList.qml qml/LyricsSource.qml qml/LyricsView.qml qml/UpdatesTab.qml qml/Slide.qml qml/TourCard.qml qml/PillMenu.qml qml/PeekSeekBar.qml qml/LivePosition.qml qml/CoverFlyer.qml qml/BluetoothDevices.qml qml/DeviceMenu.qml qml/DeviceList.qml qml/EdgeGlow.qml
 )
 target_include_directories(dynamic-island PRIVATE src)
+qt_add_resources(dynamic-island "icon" PREFIX "/icons" BASE data/icons FILES data/icons/dynamic-island.svg)
 qt_add_resources(dynamic-island "kwin" PREFIX "/" FILES data/kwin/fullscreen.js data/kwin/dodge.js)
 qt_add_shaders(dynamic-island "shaders" PREFIX "/" FILES shaders/aurora.frag shaders/wave.frag shaders/fireflies.frag)
 target_link_libraries(dynamic-island PRIVATE Qt6::Widgets Qt6::Quick Qt6::DBus Qt6::Sql Qt6::Network Qt6::Concurrent KF6::CalendarCore KF6::GuiAddons KF6::ConfigCore KF6::IdleTime KF6::GlobalAccel KF6::WindowSystem PkgConfig::DBUS1 LayerShellQt::Interface)
@@ -48,6 +49,7 @@ set_tests_properties(qml PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
 configure_file(data/dynamic-island.desktop.in dynamic-island.desktop @ONLY)
 install(FILES ${CMAKE_BINARY_DIR}/dynamic-island.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES data/icons/dynamic-island.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 
 find_package(Qt6 REQUIRED COMPONENTS Test)
 # A private session bus, so the fake players never meet the real ones.
@@ -72,7 +74,8 @@ add_test(NAME cpp_calendar COMMAND tst_calendar)
 
 qt_add_executable(tst_appconfig tests/cpp/tst_appconfig.cpp src/appconfig.cpp src/appconfig.h)
 target_include_directories(tst_appconfig PRIVATE src)
-target_link_libraries(tst_appconfig PRIVATE Qt6::Test Qt6::Qml)
+qt_add_resources(tst_appconfig "icon" PREFIX "/icons" BASE data/icons FILES data/icons/dynamic-island.svg)
+target_link_libraries(tst_appconfig PRIVATE Qt6::Test Qt6::Gui Qt6::DBus Qt6::Qml)
 add_test(NAME cpp_appconfig COMMAND tst_appconfig)
 
 # git and the update script are real; the build, install and restart commands are stand-ins.

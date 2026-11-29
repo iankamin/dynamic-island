@@ -82,6 +82,8 @@ To install it and add it to the app menu:
 cmake --install build
 ```
 
+The app icon's pill follows the accent colour. For that, the island keeps its own copy of the icon in `~/.local/share/icons/hicolor/scalable/apps`.
+
 Start at login is a switch in Settings → General.
 
 To update, use Settings → General → Check for updates. It asks the `main` branch of the repository you cloned (`origin`) for new commits, and only when you press it. If there are any, Update now opens Konsole to download, build and install them, then restarts the island. It needs the folder you built in, on `main` and without uncommitted changes. If the download or build fails, the installed version stays as it is.
