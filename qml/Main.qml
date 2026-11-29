@@ -219,6 +219,21 @@ Window {
         enabled: prefs.idle.mode === "glances" && prefs.idle.desktops
     }
 
+    DodgeWatcher {
+        id: dodgeWatcher
+        enabled: prefs.behaviour.dodgeWindows
+        onDesktopSwitched: island.desktopSwitched()
+    }
+
+    // Under the island, which grows out over it.
+    EdgeGlow {
+        x: island.restingRect.x - 40
+        width: island.restingRect.width + 80
+        active: island.edgeGlow
+        duration: island.revealDelay
+        color: island.palette.accent
+    }
+
     CameraWatcher {
         id: cameraWatcher
         enabled: prefs.show.privacy
@@ -251,14 +266,16 @@ Window {
     readonly property bool plugged: SystemStatus.charging
     onPluggedChanged: if (levelsReady && prefs.show.power && !island.open)
         root.alert({ kind: "power", value: SystemStatus.battery, plugged: plugged }, 3000)
-    function showLevel(kind, value, muted) {
+    // outputs: every output in use, when it's a volume; with more than one, each gets a row.
+    function showLevel(kind, value, muted, outputs, changed) {
         if (levelsReady && prefs.show.levels && !island.open)
-            root.alert({ kind: kind, value: value, muted: muted }, 1500)
+            root.alert({ kind: kind, value: value, muted: muted, outputs: outputs || [], changed: changed === undefined ? -1 : changed }, 1500)
     }
     Connections {
-        target: soundSource.defaultOutput
-        function onVolumeChanged() { root.showLevel("volume", soundSource.defaultOutput.volume / 65536 * 100, soundSource.defaultOutput.muted) }
-        function onMutedChanged() { root.showLevel("volume", soundSource.defaultOutput.volume / 65536 * 100, soundSource.defaultOutput.muted) }
+        target: soundSource
+        function onLevelChanged(output) {
+            root.showLevel("volume", output.volume / 65536 * 100, output.muted, L.volumeRows(soundSource.usedOutputs, output), output.index)
+        }
     }
 
     TimerModel {
@@ -416,6 +433,13 @@ Window {
         cycleInterval: prefs.behaviour.cycleSeconds * 1000
         swipeHold: prefs.behaviour.swipeHoldSeconds * 1000
         openOnHover: prefs.behaviour.openOnHover
+        idleScroll: prefs.behaviour.idleScroll
+        dodge: prefs.behaviour.dodgeWindows
+        windowsBehind: dodgeWatcher.windows
+        edgeX: dodgeWatcher.edgeX
+        revealDelay: prefs.behaviour.revealDelay
+        onTuckedChanged: root.traceStep(tucked ? "hidden" : "shown")
+        onEdgeGlowChanged: root.traceStep(edgeGlow ? "edge glow on" : "edge glow off")
         quickHidden: L.toList(prefs.quickButtons.hidden)
         panelTime: prefs.panel.time
         panelDate: prefs.panel.date
@@ -425,7 +449,8 @@ Window {
         batteryMinutes: SystemStatus.batteryMinutes
         idleMode: prefs.idle.mode
         glances: ({ events: prefs.idle.events, battery: prefs.idle.battery, time: prefs.idle.time, weather: prefs.idle.weather, updates: prefs.idle.updates, todo: prefs.idle.todo, meetings: prefs.show.meetings,
-                    activity: prefs.idle.activity, desktops: prefs.idle.desktops })
+                    activity: prefs.idle.activity, desktops: prefs.idle.desktops, volumes: prefs.idle.volumes })
+        busyOutputs: soundSource.busyOutputs
         kdeActivity: activityWatcher.activity
         onActivitySwitcherRequested: activityWatcher.openSwitcher()
         desktops: desktopWatcher.desktops

@@ -487,6 +487,28 @@ QQC.ApplicationWindow {
                         checked: win.prefs.behaviour.closeOnFocusLost
                         onToggled: win.prefs.behaviour.closeOnFocusLost = true
                     }
+                    QQC.CheckBox {
+                        objectName: "dodgeWindows"
+                        Kirigami.FormData.label: "Hide the island:"
+                        text: "When a window is behind it"
+                        checked: win.prefs.behaviour.dodgeWindows
+                        onToggled: win.prefs.behaviour.dodgeWindows = checked
+                    }
+                    SliderRow {
+                        objectName: "revealDelay"
+                        Kirigami.FormData.label: "Show it with the pointer at the edge for:"
+                        enabled: win.prefs.behaviour.dodgeWindows
+                        from: 0; to: 3000; step: 100; suffix: " ms"
+                        value: win.prefs.behaviour.revealDelay
+                        onMoved: v => win.prefs.behaviour.revealDelay = v
+                    }
+                    QQC.CheckBox {
+                        objectName: "idleScroll"
+                        Kirigami.FormData.label: "Scrolling on the idle island:"
+                        text: "Changes the volume"
+                        checked: win.prefs.behaviour.idleScroll
+                        onToggled: win.prefs.behaviour.idleScroll = checked
+                    }
                     QQC.ButtonGroup { id: clipboardGroup }
                     QQC.RadioButton {
                         objectName: "clipboardPlasma"
@@ -737,6 +759,13 @@ QQC.ApplicationWindow {
                         text: "Virtual desktops (click one to switch to it)"
                         checked: win.prefs.idle.desktops
                         onToggled: win.prefs.idle.desktops = checked
+                    }
+                    QQC.CheckBox {
+                        objectName: "idleVolumes"
+                        visible: win.prefs.idle.mode === "glances"
+                        text: "Volume of each output, when more than one is playing"
+                        checked: win.prefs.idle.volumes
+                        onToggled: win.prefs.idle.volumes = checked
                     }
                     QQC.ComboBox {
                         id: artPicker
@@ -1155,15 +1184,17 @@ QQC.ApplicationWindow {
         property int from
         property int to
         property int value
+        property int step: 1
         property string suffix
         signal moved(int v)
         QQC.Slider {
             Layout.preferredWidth: 200
             from: row.from
             to: row.to
-            stepSize: 1
+            stepSize: row.step
+            snapMode: row.step > 1 ? QQC.Slider.SnapAlways : QQC.Slider.NoSnap
             value: row.value
-            onMoved: row.moved(Math.round(value))
+            onMoved: row.moved(Math.round(value / row.step) * row.step)
         }
         QQC.Label {
             text: row.value + row.suffix

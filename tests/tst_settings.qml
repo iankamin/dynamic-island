@@ -81,6 +81,38 @@ TestCase {
         compare(prefs.behaviour.plasmaClipboard, true)
     }
 
+    function test_hide_and_scroll_choices() {
+        const { prefs, win } = make()
+        win.page = 1
+        waitForRendering(win.contentItem)
+        const find = name => findChild(win.contentItem, name)
+        compare(prefs.behaviour.dodgeWindows, false)
+        compare(find("revealDelay").enabled, false)
+        mouseClick(find("dodgeWindows"))
+        compare(prefs.behaviour.dodgeWindows, true)
+        compare(find("revealDelay").enabled, true)
+        // 0 to 3000 ms, in steps of 100.
+        const row = find("revealDelay")
+        compare([row.from, row.to, row.step, row.value], [0, 3000, 100, 300])
+        const slider = row.children[0]
+        mouseClick(slider, slider.width - 2, slider.height / 2)
+        compare(prefs.behaviour.revealDelay, 3000)
+        mouseClick(slider, 2, slider.height / 2)
+        compare(prefs.behaviour.revealDelay, 0)
+        mouseClick(slider, slider.width * 0.43, slider.height / 2)
+        compare(prefs.behaviour.revealDelay % 100, 0)
+        verify(prefs.behaviour.revealDelay > 0 && prefs.behaviour.revealDelay < 3000)
+        prefs.behaviour.revealDelay = 300
+        mouseClick(find("dodgeWindows"))
+        compare(prefs.behaviour.dodgeWindows, false)
+
+        compare(prefs.behaviour.idleScroll, true)
+        mouseClick(find("idleScroll"))
+        compare(prefs.behaviour.idleScroll, false)
+        mouseClick(find("idleScroll"))
+        compare(prefs.behaviour.idleScroll, true)
+    }
+
     function test_urgent_app_switch() {
         const { prefs, win } = make()
         prefs.fullScreen.urgent = []

@@ -291,6 +291,70 @@ TestCase {
         compare(L.workspaceRoom({ kind: "clock", showDesktops: true }, 50, list(3, 1)), 100)
     }
 
+    function test_outputs_in_use() {
+        const outs = [{ index: 1, name: "A" }, { index: 2, name: "B" }, { index: 3, name: "C" }]
+        const app = (output, corked) => ({ deviceIndex: output, corked: !!corked })
+        const names = (apps, playing) => L.outputsInUse(outs, apps, playing).map(o => o.name)
+        compare(names([]), [])
+        compare(names([app(2), app(2), app(1)]), ["A", "B"])
+        // A paused app still has its output, but nothing plays there.
+        compare(names([app(1), app(3, true)]), ["A", "C"])
+        compare(names([app(1), app(3, true)], true), ["A"])
+        compare(names([app(99)]), [])
+
+        compare(L.ownOutput(app(1), outs, outs[0]), null)
+        compare(L.ownOutput(app(2), outs, outs[0]).name, "B")
+        compare(L.ownOutput(app(99), outs, outs[0]), null)
+        compare(L.ownOutput(app(2), outs, null), null)
+    }
+
+    function test_used_outputs_and_volume_rows() {
+        const outs = [1, 2, 3, 4, 5, 6].map(i => ({ index: i }))
+        const used = (apps, def) => L.usedOutputs(outs, apps.map(i => ({ deviceIndex: i })), def).map(o => o.index)
+        // The default one comes first, in use or not, and only once.
+        compare(used([], outs[2]), [3])
+        compare(used([3, 3], outs[2]), [3])
+        compare(used([1, 3, 5], outs[2]), [3, 1, 5])
+        compare(used([2], null), [2])
+        const rows = (list, changed) => L.volumeRows(list, changed).map(o => o.index)
+        compare(rows(outs.slice(0, 2), outs[1]), [1, 2])
+        compare(rows(outs, outs[1]), [1, 2, 3, 4])
+        // The one that changed is always shown.
+        compare(rows(outs, outs[5]), [1, 2, 3, 6])
+        compare(rows([], outs[0]), [1])
+
+        compare(L.alertSize("volume", 32, 12, { outputs: [] }).h, 32)
+        compare(L.alertSize("volume", 32, 12, { outputs: [{}] }).h, 32)
+        compare(L.alertSize("volume", 32, 12, { outputs: [{}, {}] }).h, 64)
+        compare(L.alertSize("volume", 32, 12, { outputs: [{}, {}, {}, {}] }).h, 116)
+        compare(L.deviceName({ description: "Game", ports: [], activePortIndex: -1 }), "Game")
+        compare(L.deviceName({ description: "Built-in Speaker", ports: [{ description: "Speaker" }], activePortIndex: 0 }), "Speaker")
+    }
+
+    function test_idle_glance_volumes() {
+        const g = (volumes, show) => L.idleGlance({ now: new Date(2026, 9, 23, 16, 35), show: show || { volumes: true }, battery: -1, temperature: NaN, volumes: volumes })
+        compare(g([]).kind, "none")
+        compare(g([{}]).kind, "none")
+        compare(g([{}, {}]).kind, "clock")
+        compare(g([{}, {}]).showVolumes, true)
+        compare(g([{}, {}], { time: true }).showVolumes, false)
+        compare(L.workspaceRoom(g([{}, {}]), 0, [], 2), 2 * 52 + 8 + 32)
+    }
+
+    function test_window_behind() {
+        const pill = Qt.rect(360, 0, 180, 32)
+        const behind = (...w) => L.windowBehind(w.map(r => Qt.rect(r[0], r[1], r[2], r[3])), pill)
+        compare(behind(), false)
+        compare(L.windowBehind(undefined, pill), false)
+        compare(behind([-100, 0, 3440, 1400]), true)
+        compare(behind([530, 20, 300, 300]), true)
+        // Below it, beside it, or only touching it.
+        compare(behind([0, 32, 900, 400]), false)
+        compare(behind([540, 0, 300, 300]), false)
+        compare(behind([0, 0, 360, 300]), false)
+        compare(behind([0, 40, 900, 400], [400, 10, 10, 10]), true)
+    }
+
     function test_sound_devices() {
         const named = names => names.map(n => ({ name: n, virtualDevice: n.startsWith("virtual") }))
         const kept = names => L.soundDevices(named(names)).map(d => d.name)

@@ -11,12 +11,12 @@ Item {
     // Fakes are copied when passed between var properties, so changes are recorded here by name.
     property var changes: ({})
 
-    function device(desc, port, isDefault) {
-        return { description: desc, ports: [{ description: port }], activePortIndex: 0, default: isDefault,
+    function device(desc, port, isDefault, index) {
+        return { index: index === undefined ? -1 : index, description: desc, ports: [{ description: port }], activePortIndex: 0, default: isDefault,
                  volume: 0.5 * full, muted: false, iconName: "audio-speakers", name: desc }
     }
-    function app(name, volume) {
-        return { name: name + " track", client: { name: name }, properties: { "application.icon_name": "" },
+    function app(name, volume, output) {
+        return { deviceIndex: output === undefined ? 1 : output, name: name + " track", client: { name: name }, properties: { "application.icon_name": "" },
                  volume: volume * full, muted: false, corked: false, virtualStream: false }
     }
 
@@ -36,7 +36,8 @@ Item {
                 setDefault: d => record(d, "default", true),
                 setVolume: (d, v) => record(d, "volume", v),
                 setMuted: (d, m) => record(d, "muted", m),
-                outputs: [stage.device("Ryzen Speaker", "Speaker", true), stage.device("Ryzen Headphones", "Headphones", false)],
+                setOutput: (a, d) => record(a, "output", d.index),
+                outputs: [stage.device("Ryzen Speaker", "Speaker", true, 1), stage.device("Ryzen Headphones", "Headphones", false, 2)],
                 inputs: [stage.device("Ryzen Digital Microphone", "Digital Microphone", true)],
                 apps: apps === undefined ? [stage.app("Brave", 1), stage.app("Spotify", 0.6)] : apps
             })
@@ -122,6 +123,85 @@ Item {
                 mouseClick(findChild(m, kind + "Menu"))
                 compare(list.visible, false)
             }
+        }
+
+        function test_pick_an_output_for_an_app() {
+            const m = make([stage.app("Brave", 1, 1), stage.app("Spotify", 0.6, 2)])
+            const usual = findChild(m, "appOutput-0")
+            const moved = findChild(m, "appOutput-1")
+            compare(usual.own, null)
+            compare(moved.own.name, "Ryzen Headphones")
+            // Amber, the colour of new notifications, only for the one that isn't on the default output.
+            verify(Qt.colorEqual(moved.color, "#ffb340"))
+            verify(!Qt.colorEqual(usual.color, "#ffb340"))
+
+            mouseClick(usual)
+            let rows = findChild(m, "appOutput0Rows")
+            tryCompare(rows, "count", 2)
+            tryVerify(() => findChild(rows, "appOutput0-1") !== null)
+            waitForRendering(m)
+            compare(findChild(findChild(rows, "appOutput0-0"), "deviceName").text, "Default · Ryzen Speaker")
+            compare(findChild(findChild(rows, "appOutput0-0"), "deviceCheck").visible, true)
+            compare(findChild(findChild(rows, "appOutput0-1"), "deviceCheck").visible, false)
+            mouseClick(findChild(rows, "appOutput0-1"))
+            compare(stage.changes["Brave track.output"], 2)
+            compare(findChild(m, "appOutput0List").visible, false)
+
+            mouseClick(moved)
+            rows = findChild(m, "appOutput1Rows")
+            tryVerify(() => findChild(rows, "appOutput1-1") !== null)
+            waitForRendering(m)
+            compare(findChild(findChild(rows, "appOutput1-0"), "deviceCheck").visible, false)
+            compare(findChild(findChild(rows, "appOutput1-1"), "deviceCheck").visible, true)
+            // Back to the default.
+            mouseClick(findChild(rows, "appOutput1-0"))
+            compare(stage.changes["Spotify track.output"], 1)
+        }
+
+        function test_app_output_list_stays_inside_the_mixer() {
+            const m = make([stage.app("A", 1), stage.app("B", 1), stage.app("C", 1), stage.app("D", 1), stage.app("E", 1), stage.app("F", 1)])
+            m.outputs = Array.from({ length: 10 }, (x, i) => stage.device("Out " + i, "Out", i === 0, i + 1))
+            for (const i of [0, 5]) {
+                mouseClick(findChild(m, "appOutput-" + i))
+                const list = findChild(m, "appOutput" + i + "List")
+                compare(list.visible, true)
+                verify(list.x >= 0 && list.x + list.width <= m.width, i + ": x " + list.x)
+                verify(list.y >= 0 && list.y + list.height <= m.height, i + ": y " + list.y)
+                verify(list.height >= 100, i + ": height " + list.height)
+                mouseClick(m, 2, m.height - 2)
+                compare(list.visible, false)
+            }
+        }
+
+        function test_app_icon_mutes() {
+            const m = make()
+            mouseClick(findChild(m, "appMute-1"))
+            compare(stage.changes["Spotify track.muted"], true)
+        }
+
+        function test_every_output_in_use_has_its_volume() {
+            const m = make([stage.app("Brave", 1, 1), stage.app("Spotify", 0.6, 1)])
+            compare(findChild(m, "otherOutput-0"), null)
+            m.apps = [stage.app("Brave", 1, 1), stage.app("Spotify", 0.6, 2)]
+            tryVerify(() => findChild(m, "otherOutput-0") !== null)
+            compare(findChild(findChild(m, "otherOutput-0"), "otherOutputName").text, "Headphones")
+            compare(findChild(m, "otherOutput-1"), null)
+            waitForRendering(m)
+            const slider = findChild(m, "otherVolume-0")
+            mouseClick(slider, slider.width, slider.height / 2)
+            fuzzyCompare(stage.changes["Ryzen Headphones.volume"], stage.full, 1)
+            mouseClick(findChild(m, "otherMute-0"))
+            compare(stage.changes["Ryzen Headphones.muted"], true)
+        }
+
+        function test_many_outputs_in_use_scroll() {
+            const m = make([])
+            const area = findChild(m, "mixerDevices")
+            verify(!area.interactive)
+            m.outputs = Array.from({ length: 7 }, (x, i) => stage.device("Out " + i, "Out", i === 0, i + 1))
+            m.apps = m.outputs.map((o, i) => stage.app("App " + i, 1, i + 1))
+            tryVerify(() => area.interactive)
+            verify(area.contentHeight > m.height)
         }
 
         function test_no_devices() {

@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls as QQC
 import org.kde.kirigami as Kirigami
 import "logic.js" as L
 
@@ -22,78 +23,139 @@ Item {
             setMuted(d, muted)
     }
     property var setMuted: (d, m) => d.muted = m
+    // Moving an app to the default output also lets it follow when the default changes.
+    property var setOutput: (app, d) => app.deviceIndex = d.index
 
     readonly property var output: outputs.find(d => d.default) || outputs[0] || null
     readonly property var input: inputs.find(d => d.default) || inputs[0] || null
+    // The other outputs apps are on, and every output with the default one first, to pick from.
+    readonly property var otherOutputs: L.outputsInUse(outputs, apps).filter(d => !isOutput(d))
+    readonly property var outputChoices: output ? [output].concat(outputs.filter(d => !isOutput(d))) : outputs
+    function isOutput(d) { return output !== null && d.index === output.index }
 
     function label(d) {
-        // Virtual devices have no ports.
-        const port = d.ports && d.ports.length ? d.ports[d.activePortIndex] : null
-        return L.deviceLabel(d.description, port ? port.description : "")
+        return L.deviceName(d)
     }
 
-    Column {
-        id: left
+    // Scrolls when several outputs in use don't all fit.
+    Flickable {
+        id: leftArea
+        objectName: "mixerDevices"
         width: 330
-        spacing: 10
+        height: parent.height
+        contentWidth: width
+        contentHeight: left.height
+        interactive: contentHeight > height
+        clip: interactive
+        flickableDirection: Flickable.VerticalFlick
+        boundsBehavior: Flickable.StopAtBounds
+        QQC.ScrollBar.vertical: QQC.ScrollBar { policy: leftArea.interactive ? QQC.ScrollBar.AsNeeded : QQC.ScrollBar.AlwaysOff }
 
-        Heading { text: "OUTPUT" }
-        DeviceMenu {
-            width: parent.width
-            kind: "output"
-            bounds: mixer
-            devices: mixer.outputs
-            current: mixer.output
-            label: mixer.label
-            fallbackIcon: "audio-speakers"
-            emptyText: "No outputs"
-            onPicked: d => mixer.setDefault(d)
-        }
-        DeviceVolume {
-            device: mixer.output
-            sliderName: "outputVolume"
-            muteName: "outputMute"
-            icon: "audio-volume-high"
-        }
+        Column {
+            id: left
+            width: 330
+            spacing: 10
 
-        Item { width: 1; height: 8 }
-        Heading { text: "INPUT" }
-        DeviceMenu {
-            width: parent.width
-            kind: "input"
-            bounds: mixer
-            devices: mixer.inputs
-            current: mixer.input
-            label: mixer.label
-            fallbackIcon: "audio-input-microphone"
-            emptyText: "No inputs"
-            onPicked: d => mixer.setDefault(d)
-        }
-        DeviceVolume {
-            device: mixer.input
-            sliderName: "inputVolume"
-            muteName: "inputMute"
-            icon: "audio-input-microphone"
-        }
-        // Moves with your voice, so you can check the mic before a call.
-        Rectangle {
-            visible: mixer.micLevel >= 0
-            x: 40
-            width: parent.width - 88
-            height: 3
-            radius: 1.5
-            color: palette.alternateBase
+            Heading { text: "OUTPUT" }
+            DeviceMenu {
+                width: parent.width
+                kind: "output"
+                bounds: mixer
+                devices: mixer.outputs
+                current: mixer.output
+                label: mixer.label
+                fallbackIcon: "audio-speakers"
+                emptyText: "No outputs"
+                onPicked: d => mixer.setDefault(d)
+            }
+            DeviceVolume {
+                device: mixer.output
+                sliderName: "outputVolume"
+                muteName: "outputMute"
+                icon: "audio-volume-high"
+            }
+            // Every other output an app is on.
+            Repeater {
+                model: mixer.otherOutputs
+                delegate: Column {
+                    id: other
+                    required property var modelData
+                    required property int index
+                    objectName: "otherOutput-" + index
+                    width: 330
+                    spacing: 4
+                    Row {
+                        x: 13
+                        spacing: 8
+                        Kirigami.Icon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 16
+                            height: 16
+                            source: other.modelData.iconName || "audio-speakers"
+                            fallback: "audio-speakers"
+                            color: palette.windowText
+                            isMask: true
+                        }
+                        Text {
+                            objectName: "otherOutputName"
+                            width: 330 - 13 - 16 - 8 - 13
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: mixer.label(other.modelData)
+                            textFormat: Text.PlainText
+                            color: palette.windowText
+                            font.pixelSize: 12
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideMiddle
+                        }
+                    }
+                    DeviceVolume {
+                        device: other.modelData
+                        sliderName: "otherVolume-" + other.index
+                        muteName: "otherMute-" + other.index
+                        icon: "audio-volume-high"
+                    }
+                }
+            }
+
+            Item { width: 1; height: 8 }
+            Heading { text: "INPUT" }
+            DeviceMenu {
+                width: parent.width
+                kind: "input"
+                bounds: mixer
+                devices: mixer.inputs
+                current: mixer.input
+                label: mixer.label
+                fallbackIcon: "audio-input-microphone"
+                emptyText: "No inputs"
+                onPicked: d => mixer.setDefault(d)
+            }
+            DeviceVolume {
+                device: mixer.input
+                sliderName: "inputVolume"
+                muteName: "inputMute"
+                icon: "audio-input-microphone"
+            }
+            // Moves with your voice, so you can check the mic before a call.
             Rectangle {
-                width: parent.width * Math.min(1, Math.max(0, mixer.micLevel))
-                height: parent.height
-                radius: parent.radius
-                color: "#4ade80"
+                visible: mixer.micLevel >= 0
+                x: 40
+                width: parent.width - 88
+                height: 3
+                radius: 1.5
+                color: palette.alternateBase
+                Rectangle {
+                    width: parent.width * Math.min(1, Math.max(0, mixer.micLevel))
+                    height: parent.height
+                    radius: parent.radius
+                    color: "#4ade80"
+                }
             }
         }
     }
 
     Column {
-        anchors.left: left.right
+        anchors.left: leftArea.right
         anchors.leftMargin: 34
         anchors.right: parent.right
         spacing: 6
@@ -144,6 +206,19 @@ Item {
                     height: 28
                     source: row.modelData.properties["application.icon_name"] || row.appName.toLowerCase()
                     fallback: "application-x-executable"
+                    opacity: row.modelData.muted ? 0.4 : 1
+                    // Mutes the app; the button at the end picks its output.
+                    MouseArea {
+                        id: appIconArea
+                        objectName: "appMute-" + row.index
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: mixer.setMuted(row.modelData, !row.modelData.muted)
+                    }
+                    QQC.ToolTip.visible: appIconArea.containsMouse
+                    QQC.ToolTip.text: row.modelData.muted ? "Unmute" : "Mute"
+                    QQC.ToolTip.delay: 500
                 }
                 Column {
                     width: 120
@@ -181,10 +256,48 @@ Item {
                     font.pixelSize: 12
                     font.features: { "tnum": 1 }
                 }
-                MuteButton {
+                // Which output the app plays on: amber, like new notifications, when it isn't the default.
+                Rectangle {
+                    id: outputButton
+                    readonly property var own: L.ownOutput(row.modelData, mixer.outputs, mixer.output)
+                    objectName: "appOutput-" + row.index
                     anchors.verticalCenter: parent.verticalCenter
-                    muted: row.modelData.muted
-                    onClicked: mixer.setMuted(row.modelData, !row.modelData.muted)
+                    width: 28
+                    height: 28
+                    radius: 14
+                    color: own ? (outputArea.containsMouse ? Qt.lighter("#ffb340", 1.12) : "#ffb340")
+                         : outputArea.containsMouse || outputList.opened ? palette.alternateBase : "transparent"
+                    Kirigami.Icon {
+                        anchors.centerIn: parent
+                        width: 15
+                        height: 15
+                        source: outputButton.own ? outputButton.own.iconName || "audio-speakers"
+                              : mixer.output && mixer.output.iconName || "audio-speakers"
+                        fallback: "audio-speakers"
+                        color: outputButton.own ? "#33270f" : palette.windowText
+                        isMask: true
+                    }
+                    MouseArea {
+                        id: outputArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: outputList.toggle()
+                    }
+                    QQC.ToolTip.visible: outputArea.containsMouse && !outputList.opened
+                    QQC.ToolTip.text: outputButton.own ? "Plays on " + mixer.label(outputButton.own) : "Plays on the default output"
+                    QQC.ToolTip.delay: 500
+                    DeviceList {
+                        id: outputList
+                        bounds: mixer
+                        button: outputButton
+                        kind: "appOutput" + row.index
+                        devices: mixer.outputChoices
+                        fallbackIcon: "audio-speakers"
+                        textFor: d => mixer.isOutput(d) ? "Default · " + d.description : d.description
+                        isCurrent: d => outputButton.own ? d.index === outputButton.own.index : mixer.isOutput(d)
+                        onPicked: d => mixer.setOutput(row.modelData, d)
+                    }
                 }
             }
         }

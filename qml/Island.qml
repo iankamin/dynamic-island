@@ -117,6 +117,67 @@ Item {
     // Follows the notch/pill morph, so the gap from the screen edge opens with it.
     readonly property real pillAmount: notch.p
     property bool openOnHover: false
+    // Whether scrolling on the idle pill changes the volume.
+    property bool idleScroll: true
+    // Hide while a window is behind the closed pill. Windows (rects) and edgeX, how far along the
+    // screen edge the pointer is or -1, are in the parent's coordinates (DodgeWatcher). Waiting at
+    // the edge above the hidden pill brings it out; it hides again once the pointer has left.
+    property bool dodge: false
+    property var windowsBehind: []
+    property real edgeX: -1
+    property int revealDelay: 300
+    property bool revealed: false
+    // Where the closed pill is when it isn't hidden.
+    readonly property rect restingRect: {
+        const w = activities.length > 0 ? sizes.compact.w : sizes.idle.w
+        // From the parent's middle, where Main.qml centres it: its own x wavers while it changes size.
+        const middle = parent ? parent.width / 2 : x + width / 2
+        return Qt.rect(Math.round(middle - w / 2), y, w, barHeight)
+    }
+    // A full-screen app and "Hide for 1 hour" hide it in their own way, without the edge.
+    readonly property bool dodging: dodge && !coveredByFullScreen && !hiddenByUser && L.windowBehind(windowsBehind, restingRect)
+    readonly property bool pointerAtEdge: edgeX >= restingRect.x && edgeX <= restingRect.x + restingRect.width
+    // Main.qml draws the glow: it's outside the hidden pill.
+    readonly property bool edgeGlow: dodging && tucked && pointerAtEdge
+    // Switching to a desktop or Activity with a window behind the pill hides it a moment later than
+    // usual. Only a pill that's showing stays: a switch doesn't bring a hidden one out.
+    property int switchLinger: 300
+    property bool lingering: false
+    function desktopSwitched() {
+        switchTimer.restart()
+        lingering = !tucked
+        if (lingerTimer.running)
+            lingerTimer.restart()
+    }
+    onDodgingChanged: {
+        if (dodging)
+            return
+        revealed = false
+        // One switch can pass through a desktop with nothing behind the pill.
+        lingering = switchTimer.running && !coveredByFullScreen && !hiddenByUser
+    }
+    // Long enough for the new desktop's windows to be reported.
+    Timer {
+        id: switchTimer
+        interval: 500
+        onTriggered: if (!island.dodging) island.lingering = false
+    }
+    Timer {
+        id: lingerTimer
+        interval: island.switchLinger
+        running: island.lingering && island.dodging
+        onTriggered: island.lingering = false
+    }
+    Timer {
+        interval: island.revealDelay
+        running: island.edgeGlow
+        onTriggered: island.revealed = true
+    }
+    Timer {
+        interval: 600
+        running: island.revealed && !island.hovered && !island.pointerAtEdge && island.closedMode
+        onTriggered: island.revealed = false
+    }
     // Close the panel when it loses the keyboard focus (Main.qml watches for that) instead of when
     // the pointer leaves. It takes the focus as it opens, or there would be none to lose.
     property bool closeOnFocusLost: false
@@ -144,6 +205,9 @@ Item {
     property var desktops: []
     signal desktopPicked(string id)
     readonly property var pagerDesktops: L.pagerDesktops(desktops)
+    // The outputs with something playing (SoundSource.busyOutputs), at most four on the pill.
+    property var busyOutputs: []
+    readonly property var volumeOutputs: busyOutputs.slice(0, 4)
     TextMetrics {
         id: activityMetrics
         font.pixelSize: 12
@@ -173,7 +237,7 @@ Item {
             battery: battery, charging: charging,
             temperature: weather ? weather.temperature : NaN, updates: updates, devices: btDevices,
             todo: todos && todos.nextOpen && todos.nextOpen.id ? todos.nextOpen : null,
-            activity: kdeActivity, desktops: pagerDesktops
+            activity: kdeActivity, desktops: pagerDesktops, volumes: volumeOutputs
         })
     }
     function refreshGlance() { glanceTick++ }
@@ -309,7 +373,7 @@ Item {
     readonly property bool playing: player !== null && player.playbackStatus === L.Status.Playing
 
     readonly property var sizes: ({
-        idle: { w: Math.max(idleMode === "glances" ? L.workspaceRoom(glance, activityNameWidth, pagerDesktops) : 0,
+        idle: { w: Math.max(idleMode === "glances" ? L.workspaceRoom(glance, activityNameWidth, pagerDesktops, volumeOutputs.length) : 0,
                     idleMode !== "glances" ? idleWidth
                     : glance.kind === "event" ? Math.max(idleWidth, glance.link ? 290 : 230)
                     : glance.kind === "todo" ? Math.max(idleWidth, 250)
@@ -328,7 +392,8 @@ Item {
     // Behind a full-screen app the pill folds into a sliver at the top edge; an alert grows out of it.
     property bool coveredByFullScreen: false
     property real sliverWidth: 120
-    readonly property bool tucked: (coveredByFullScreen || hiddenByUser) && (mode === "idle" || mode === "compact" || mode === "peek")
+    readonly property bool closedMode: mode === "idle" || mode === "compact" || mode === "peek"
+    readonly property bool tucked: (coveredByFullScreen || hiddenByUser || (dodging && !revealed && !lingering)) && closedMode
     readonly property var size: mode === "alert" ? L.alertSize(alert.kind, barHeight, cornerRadius, alert)
                               : tucked ? { w: sliverWidth, h: 0, r: 6 }
                               : sizes[mode]
@@ -534,7 +599,7 @@ Item {
                     const add = L.timerStepMinutes(t.paused ? t.pausedRemainingMs : t.remainingMs, v.steps)
                     if (add !== 0)
                         t.addMinutes(add)
-                } else {
+                } else if (island.mode !== "idle" || island.idleScroll) {
                     island.volumeStep(v.steps)
                 }
                 return
@@ -825,6 +890,61 @@ Item {
                     onClicked: {
                         island.requestedTab = "updates"
                         island.open = true
+                    }
+                }
+            }
+
+            // The volume of each output with something playing, when there's more than one.
+            Rectangle {
+                visible: parent.kind === "clock" && island.glance.showVolumes
+                         && (island.glance.showActivity || island.glance.showDesktops || island.glance.showTime
+                             || island.glance.showWeather || island.glance.updates > 0)
+                anchors.verticalCenter: parent.verticalCenter
+                width: 1
+                height: 12
+                color: palette.dark
+            }
+            Row {
+                objectName: "glanceVolumes"
+                visible: parent.kind === "clock" && island.glance.showVolumes
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: L.VOLUME_GAP
+                Repeater {
+                    model: island.volumeOutputs
+                    delegate: Item {
+                        id: outputVolume
+                        required property var modelData
+                        required property int index
+                        readonly property bool muted: !!modelData && modelData.muted
+                        objectName: "glanceVolume" + index
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: L.VOLUME_WIDTH
+                        height: 18
+                        Kirigami.Icon {
+                            objectName: "volumeIcon"
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 14
+                            height: 14
+                            source: outputVolume.muted ? "audio-volume-muted" : outputVolume.modelData && outputVolume.modelData.iconName || "audio-speakers"
+                            fallback: "audio-speakers"
+                            color: outputVolume.muted ? "#ff8a8a" : palette.windowText
+                            isMask: true
+                        }
+                        Text {
+                            objectName: "volumeText"
+                            x: 18
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: outputVolume.modelData ? Math.round(outputVolume.modelData.volume / 65536 * 100) + "%" : ""
+                            color: outputVolume.muted ? palette.placeholderText : palette.windowText
+                            font.pixelSize: 12
+                            font.weight: Font.DemiBold
+                            font.features: { "tnum": 1 }
+                        }
+                        // Two outputs can share an icon, so pointing at one names it.
+                        HoverHandler { id: volumeHover }
+                        QQC.ToolTip.visible: volumeHover.hovered && !!modelData
+                        QQC.ToolTip.text: modelData ? modelData.description : ""
+                        QQC.ToolTip.delay: 300
                     }
                 }
             }

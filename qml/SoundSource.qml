@@ -11,6 +11,28 @@ QtObject {
     property var outputs: []
     property var inputs: []
     property var apps: []
+    // The default output, then any other an app is on, and one of them changing its volume or mute.
+    readonly property var usedOutputs: L.usedOutputs(outputs, apps, defaultOutput)
+    signal levelChanged(var output)
+    property Instantiator levelWatch: Instantiator {
+        model: sound.usedOutputs
+        delegate: Connections {
+            required property var modelData
+            target: modelData
+            function onVolumeChanged() { sound.levelChanged(modelData) }
+            function onMutedChanged() { sound.levelChanged(modelData) }
+        }
+    }
+    // The outputs with something playing on them, for the idle pill. They settle first, so a short
+    // sound on another output doesn't make the pill jump.
+    readonly property var playingOutputs: L.outputsInUse(outputs, apps, true)
+    property var settledOutputs: []
+    readonly property var busyOutputs: settledOutputs.filter(o => outputs.includes(o))
+    onPlayingOutputsChanged: settle.restart()
+    property Timer settle: Timer {
+        interval: 1000
+        onTriggered: sound.settledOutputs = sound.playingOutputs
+    }
     // Apps recording from a microphone right now.
     property var recorders: []
     readonly property var defaultInput: inputs.find(d => d.default) || null

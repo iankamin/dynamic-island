@@ -1,6 +1,7 @@
 #include "bluetoothwatcher.h"
 #include "camerawatcher.h"
 #include "capslockwatcher.h"
+#include "dodgewatcher.h"
 #include "fullscreenwatcher.h"
 #include "inputregion.h"
 #include <QDBusConnection>
@@ -60,6 +61,32 @@ class TestWatchers : public QObject
     Q_OBJECT
 
 private Q_SLOTS:
+    void testDodgeParsesWindows()
+    {
+        const QVariantList rects = DodgeWatcher::parse(QStringLiteral("[[-10, 0, 3440, 1400], [5.5, 2, 30, 40]]"));
+        QCOMPARE(rects.size(), 2);
+        QCOMPARE(rects.at(0).toRectF(), QRectF(-10, 0, 3440, 1400));
+        QCOMPARE(rects.at(1).toRectF(), QRectF(5.5, 2, 30, 40));
+        QVERIFY(DodgeWatcher::parse(QStringLiteral("[]")).isEmpty());
+        QVERIFY(DodgeWatcher::parse(QStringLiteral("nonsense")).isEmpty());
+        QVERIFY(DodgeWatcher::parse(QStringLiteral("[[1, 2, 3], {}, 4, [0, 0, 0, 10], [\"a\", 0, -5, 5]]")).isEmpty());
+    }
+
+    void testDodgeIgnoresReportsWhileOff()
+    {
+        DodgeWatcher w;
+        QSignalSpy windows(&w, &DodgeWatcher::windowsChanged);
+        QSignalSpy edge(&w, &DodgeWatcher::edgeXChanged);
+        QSignalSpy switched(&w, &DodgeWatcher::desktopSwitched);
+        w.reportSwitch();
+        QCOMPARE(switched.count(), 0);
+        w.reportWindows(QStringLiteral("[[0, 0, 10, 10]]"));
+        w.reportEdge(40);
+        QCOMPARE(windows.count() + edge.count(), 0);
+        QVERIFY(w.windows().isEmpty());
+        QCOMPARE(w.edgeX(), -1);
+    }
+
     void testNotificationDescribe()
     {
         const QVariantMap n = NotificationWatcher::describe(QStringLiteral("Discord"), QString(), QStringLiteral(" Rizky "),

@@ -43,6 +43,8 @@ Item {
         anchors.fill: parent
         anchors.leftMargin: -8
         anchors.rightMargin: -8
+        // A list it's in can't take over a drag to scroll.
+        preventStealing: true
         property int wheelAccum: 0
         onPressed: mouse => slider.set((mouse.x - 8) / track.width)
         onPositionChanged: mouse => slider.set((mouse.x - 8) / track.width)

@@ -267,6 +267,122 @@ Item {
             compare(findChild(island, "glanceActivityIcon").source, "activities")
         }
 
+        Component {
+            id: outputFake
+            QtObject {
+                property int index
+                property string description
+                property string iconName: "audio-headset"
+                property int volume: 32768
+                property bool muted: false
+            }
+        }
+
+        function test_volumes_of_busy_outputs() {
+            const { island } = make(null)
+            const a = createTemporaryObject(outputFake, stage, { index: 1, description: "Headset" })
+            const b = createTemporaryObject(outputFake, stage, { index: 2, description: "Monitor", volume: 65536 })
+            island.glances = ({ time: true, volumes: true })
+            const row = findChild(island, "glanceVolumes")
+            // One output is nothing special.
+            island.busyOutputs = [a]
+            compare(row.visible, false)
+            island.busyOutputs = [a, b]
+            tryVerify(() => row.visible)
+            const text = i => findChild(findChild(island, "glanceVolume" + i), "volumeText").text
+            compare(text(0), "50%")
+            compare(text(1), "100%")
+            // They follow the outputs.
+            a.volume = 13107
+            compare(text(0), "20%")
+            b.muted = true
+            compare(findChild(findChild(island, "glanceVolume1"), "volumeIcon").source, "audio-volume-muted")
+            island.glances = ({ time: true, volumes: false })
+            compare(row.visible, false)
+        }
+
+        function test_volume_alert_shows_every_output_in_use() {
+            const { island } = make(null)
+            const game = createTemporaryObject(outputFake, stage, { index: 7, description: "Game" })
+            const chat = createTemporaryObject(outputFake, stage, { index: 9, description: "Chat", volume: 65536 })
+            const show = (changed, outputs) => island.showAlert({ kind: "volume", value: changed.volume / 655.36, muted: changed.muted,
+                                                                  outputs: outputs, changed: changed.index }, 3000)
+            // A single output looks as it always has.
+            show(game, [game])
+            // Nothing in the alert is visible until it has faded in.
+            tryCompare(findChild(island, "singleLevel"), "visible", true)
+            tryCompare(island, "height", island.barHeight)
+            compare(findChild(island, "volumeRows").visible, false)
+
+            show(chat, [game, chat])
+            tryCompare(island, "height", 64)
+            tryCompare(island, "width", 400)
+            compare(findChild(island, "singleLevel").visible, false)
+            compare(findChild(island, "volumeRows").visible, true)
+            const row = i => findChild(island, "volumeRow" + i)
+            const part = (i, name) => findChild(row(i), name)
+            compare([part(0, "volumeRowName").text, part(0, "volumeRowText").text], ["Game", "50"])
+            compare([part(1, "volumeRowName").text, part(1, "volumeRowText").text], ["Chat", "100"])
+            // The one that changed is in the accent colour.
+            verify(Qt.colorEqual(part(1, "volumeRowFill").color, island.palette.accent))
+            verify(Qt.colorEqual(part(0, "volumeRowFill").color, island.palette.windowText))
+
+            // Another step moves the same rows, and both follow their outputs.
+            const kept = row(0)
+            game.volume = 13107
+            chat.muted = true
+            show(game, [game, chat])
+            compare(row(0), kept)
+            compare(part(0, "volumeRowText").text, "20")
+            verify(Qt.colorEqual(part(0, "volumeRowFill").color, island.palette.accent))
+            compare(part(1, "volumeRowIcon").source, "audio-volume-muted-symbolic")
+
+            // Brightness is still a single level.
+            island.showAlert({ kind: "brightness", value: 40, muted: false, outputs: [], changed: -1 }, 1000)
+            compare(findChild(island, "volumeRows").visible, false)
+            compare(findChild(island, "singleLevel").visible, true)
+        }
+
+        function test_volume_alert_survives_an_output_going_away() {
+            const { island } = make(null)
+            const game = createTemporaryObject(outputFake, stage, { index: 7, description: "Game" })
+            const chat = outputFake.createObject(stage, { index: 9, description: "Chat" })
+            island.showAlert({ kind: "volume", value: 50, muted: false, outputs: [game, chat], changed: 9 }, 3000)
+            tryCompare(island, "height", 64)
+            tryCompare(findChild(island, "volumeRow1"), "visible", true)
+            failOnWarning(/TypeError|Unable to assign/)
+            chat.destroy()
+            // No empty row is left behind.
+            tryCompare(findChild(island, "volumeRow1"), "visible", false)
+            compare(findChild(island, "volumeRow0").visible, true)
+            compare(findChild(findChild(island, "volumeRow0"), "volumeRowName").text, "Game")
+            // Another alert while its object is gone.
+            island.showAlert({ kind: "volume", value: 50, muted: false, outputs: [game], changed: 7 }, 300)
+            compare(findChild(island, "singleLevel").visible, true)
+        }
+
+        function test_volumes_fit_with_everything_else() {
+            const { island } = make(null)
+            const outs = [1, 2, 3, 4, 5].map(i => createTemporaryObject(outputFake, stage, { index: i, description: "Out " + i, volume: 65536 * 1.5 }))
+            island.weather = { temperature: -12, code: 3 }
+            island.updates = 123
+            island.battery = 60
+            island.kdeActivity = ({ id: "1", name: "Gaming", icon: "" })
+            island.desktops = desks(1)
+            island.glances = ({ battery: true, time: true, weather: true, updates: true, activity: true, desktops: true, volumes: true })
+            island.busyOutputs = outs
+            island.refreshGlance()
+            compare(island.volumeOutputs.length, 4)
+            const row = findChild(island, "glanceRow")
+            const ring = findChild(island, "batteryRing")
+            tryCompare(island, "width", island.size.w)
+            waitForRendering(island)
+            verify(row.mapToItem(island, 0, 0).x >= 8)
+            const end = row.mapToItem(island, row.width, 0).x
+            verify(end <= ring.mapToItem(island, 0, 0).x, end + " <= ring")
+            verify(island.width <= 900, "width " + island.width)
+        }
+
         function test_activity_click_asks_for_the_switcher() {
             const { island } = make(null)
             island.glances = ({ time: true, activity: true })
@@ -633,6 +749,22 @@ Item {
             compare(volumeSpy.count, 1)
         }
 
+        function test_scroll_idle_can_be_turned_off() {
+            const { island } = make(null)
+            volumeSpy.target = island
+            volumeSpy.clear()
+            island.idleScroll = false
+            mouseWheel(island, 10, 10, 0, 120)
+            compare(volumeSpy.count, 0)
+        }
+        function test_scroll_over_music_works_with_idle_scroll_off() {
+            const { island } = make()
+            volumeSpy.target = island
+            volumeSpy.clear()
+            island.idleScroll = false
+            mouseWheel(island, 10, 10, 0, 120)
+            compare(volumeSpy.count, 1)
+        }
         function test_scroll_over_timer_changes_minutes() {
             const { island, timer } = make(null, true)
             volumeSpy.target = island
@@ -789,6 +921,184 @@ Item {
             island.showAlert({ kind: "volume", value: 40, muted: false }, 2000)
             compare(island.tucked, false)
             tryCompare(island, "height", 32)
+        }
+
+        // A window over the whole top of the screen, and the middle of the hidden pill.
+        readonly property var bigWindow: [Qt.rect(-500, 0, 3000, 1000)]
+        function middleOf(island) { return island.restingRect.x + island.restingRect.width / 2 }
+
+        function test_dodge_hides_behind_windows() {
+            const { island } = make(null)
+            const rest = island.restingRect
+            compare(rest.height, island.barHeight)
+            island.windowsBehind = bigWindow
+            compare(island.tucked, false)
+            island.dodge = true
+            compare(island.tucked, true)
+            tryCompare(island, "height", 0)
+            // Where it belongs doesn't change while it's hidden.
+            compare(island.restingRect, rest)
+            // A window that's only beside or below it doesn't count.
+            island.windowsBehind = [Qt.rect(rest.x + rest.width, 0, 400, 400), Qt.rect(rest.x, rest.y + rest.height, 400, 400)]
+            compare(island.tucked, false)
+            tryCompare(island, "height", island.barHeight)
+            // Alerts and the panel still come out.
+            island.windowsBehind = bigWindow
+            tryCompare(island, "height", 0)
+            island.showAlert({ kind: "volume", value: 40, muted: false }, 300)
+            compare(island.tucked, false)
+            tryCompare(island, "tucked", true)
+            island.toggleFromKeyboard()
+            compare(island.tucked, false)
+        }
+
+        function test_dodge_edge_glows_then_reveals() {
+            const { island } = make(null)
+            island.dodge = true
+            island.revealDelay = 400
+            island.windowsBehind = bigWindow
+            tryCompare(island, "height", 0)
+            // Along the edge, but not above the pill.
+            island.edgeX = island.restingRect.x - 5
+            compare(island.edgeGlow, false)
+            island.edgeX = middleOf(island)
+            compare(island.edgeGlow, true)
+            wait(200)
+            compare(island.revealed, false)
+            // Leaving early starts the wait over.
+            island.edgeX = -1
+            compare(island.edgeGlow, false)
+            wait(300)
+            compare(island.revealed, false)
+            island.edgeX = middleOf(island)
+            wait(250)
+            compare(island.tucked, true)
+            tryCompare(island, "revealed", true, 500)
+            compare(island.tucked, false)
+            compare(island.edgeGlow, false)
+            tryCompare(island, "height", island.barHeight)
+            // It stays out while the pointer is at the edge, and hides after it has gone.
+            wait(900)
+            compare(island.revealed, true)
+            island.edgeX = -1
+            tryCompare(island, "tucked", true, 1500)
+        }
+
+        function test_dodge_stays_out_while_pointed_at() {
+            const { island } = make(null)
+            island.dodge = true
+            island.revealDelay = 0
+            island.windowsBehind = bigWindow
+            tryCompare(island, "height", 0)
+            island.edgeX = middleOf(island)
+            tryCompare(island, "revealed", true)
+            tryCompare(island, "height", island.barHeight)
+            tryCompare(island, "width", island.size.w)
+            mouseMove(island, 20, 10)
+            mouseMove(island, 22, 12)
+            island.edgeX = -1
+            tryCompare(island, "hovered", true)
+            wait(900)
+            compare(island.revealed, true)
+            mouseMove(stage, 1090, 510)
+            tryCompare(island, "tucked", true, 1500)
+            // With the window gone it's simply back, and starts fresh next time.
+            island.windowsBehind = []
+            compare(island.tucked, false)
+            island.windowsBehind = bigWindow
+            compare(island.revealed, false)
+            compare(island.tucked, true)
+        }
+
+        function test_dodge_lingers_after_a_switch() {
+            const { island } = make(null)
+            island.dodge = true
+            // Any other window hides it at once.
+            island.windowsBehind = bigWindow
+            compare(island.tucked, true)
+            island.windowsBehind = []
+            compare(island.tucked, false)
+            // Switching to a desktop with one hides it 300 ms later.
+            compare(island.switchLinger, 300)
+            island.desktopSwitched()
+            wait(80)
+            island.windowsBehind = bigWindow
+            compare(island.tucked, false)
+            wait(200)
+            compare(island.tucked, false)
+            tryCompare(island, "tucked", true, 400)
+            // Between two desktops that both have one, it stays hidden.
+            island.desktopSwitched()
+            compare(island.tucked, true)
+            island.windowsBehind = [Qt.rect(-400, 0, 2900, 900)]
+            compare(island.tucked, true)
+            // On the way through an empty one, it comes out and then stays a moment too.
+            island.desktopSwitched()
+            island.windowsBehind = []
+            compare(island.tucked, false)
+            island.windowsBehind = bigWindow
+            compare(island.tucked, false)
+            tryCompare(island, "tucked", true, 600)
+        }
+
+        function test_dodge_lingers_from_the_last_switch() {
+            const { island } = make(null)
+            island.dodge = true
+            island.desktopSwitched()
+            island.windowsBehind = bigWindow
+            wait(200)
+            island.desktopSwitched()
+            wait(200)
+            compare(island.tucked, false)
+            tryCompare(island, "tucked", true, 400)
+        }
+
+        function test_dodge_linger_runs_out() {
+            const { island } = make(null)
+            island.dodge = true
+            // Nothing came with the switch, so a window opened later hides it at once.
+            island.desktopSwitched()
+            compare(island.lingering, true)
+            tryCompare(island, "lingering", false, 1000)
+            island.windowsBehind = bigWindow
+            compare(island.tucked, true)
+        }
+
+        function test_dodge_switch_from_full_screen_stays_hidden() {
+            for (const why of ["coveredByFullScreen", "hiddenByUser"]) {
+                const { island } = make(null)
+                island.dodge = true
+                island.windowsBehind = bigWindow
+                island[why] = true
+                island.desktopSwitched()
+                island[why] = false
+                compare(island.tucked, true, why)
+                compare(island.lingering, false, why)
+                // Same with the states the other way round.
+                island.windowsBehind = []
+                tryCompare(island, "lingering", false, 1000)
+                island.desktopSwitched()
+                island[why] = true
+                compare(island.tucked, true, why)
+            }
+        }
+
+        function test_dodge_leaves_full_screen_and_hidden_alone() {
+            const { island } = make(null)
+            island.dodge = true
+            island.revealDelay = 0
+            island.windowsBehind = bigWindow
+            island.edgeX = middleOf(island)
+            tryCompare(island, "revealed", true)
+            for (const why of ["coveredByFullScreen", "hiddenByUser"]) {
+                island[why] = true
+                compare(island.tucked, true, why)
+                compare(island.edgeGlow, false, why)
+                wait(50)
+                compare(island.revealed, false, why)
+                island[why] = false
+                tryCompare(island, "revealed", true)
+            }
         }
 
         function test_tour_steps_through_and_finishes() {

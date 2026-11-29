@@ -395,12 +395,14 @@ function idleGlance(o) {
     const showActivity = !!o.show.activity && !!o.activity && !!o.activity.name
     // Like Plasma's pager, a single desktop shows nothing.
     const showDesktops = !!o.show.desktops && !!o.desktops && o.desktops.length > 1
-    if (!showTime && !showWeather && !showBattery && !showActivity && !showDesktops)
+    // One output's volume is nothing special; several at once are easy to lose track of.
+    const showVolumes = !!o.show.volumes && !!o.volumes && o.volumes.length > 1
+    if (!showTime && !showWeather && !showBattery && !showActivity && !showDesktops && !showVolumes)
         return { kind: "none" }
     const time = String(o.now.getHours()).padStart(2, "0") + ":" + String(o.now.getMinutes()).padStart(2, "0")
     const updates = o.show.updates && o.updates > 0 ? o.updates : 0
     return { kind: "clock", time: time, showTime: showTime, showWeather: showWeather, showBattery: showBattery, updates: updates,
-             showActivity: showActivity, showDesktops: showDesktops }
+             showActivity: showActivity, showDesktops: showDesktops, showVolumes: showVolumes }
 }
 
 // The idle pill's pager: at most this many desktops, with this gap between their pills.
@@ -426,10 +428,15 @@ function pagerWidth(desktops) {
     return desktops.reduce((w, d) => w + pagerPillWidth(d.number), 0) + Math.max(0, desktops.length - 1) * PAGER_GAP
 }
 
-// The room the idle pill needs for a clock glance with the Activity or the desktops in it, 0 without
-// them. Groups are 7 px either side of a 1 px line. The battery ring sits outside the centred row.
-function workspaceRoom(glance, nameWidth, desktops) {
-    if (glance.kind !== "clock" || (!glance.showActivity && !glance.showDesktops))
+// Each output's volume on the idle pill: its icon, a gap, and room for "100%".
+var VOLUME_WIDTH = 14 + 4 + 34
+var VOLUME_GAP = 8
+
+// The room the idle pill needs for a clock glance with the Activity, the desktops or the outputs'
+// volumes in it, 0 without any. Groups are 7 px either side of a 1 px line. The battery ring sits
+// outside the centred row.
+function workspaceRoom(glance, nameWidth, desktops, volumes) {
+    if (glance.kind !== "clock" || (!glance.showActivity && !glance.showDesktops && !glance.showVolumes))
         return 0
     const groups = []
     if (glance.showActivity)
@@ -442,6 +449,8 @@ function workspaceRoom(glance, nameWidth, desktops) {
         groups.push(14 + 7 + 32)
     if (glance.updates > 0)
         groups.push(14 + 7 + 24)
+    if (glance.showVolumes)
+        groups.push(volumes * VOLUME_WIDTH + (volumes - 1) * VOLUME_GAP)
     return Math.ceil(groups.reduce((a, b) => a + b, 0)) + (groups.length - 1) * 15 + (glance.showBattery ? 56 : 32)
 }
 
@@ -455,6 +464,49 @@ function deviceLabel(description, portDescription) {
 // having no device at all.
 function soundDevices(list) {
     return list.filter(d => !d.name.endsWith(".monitor") && d.name !== "auto_null")
+}
+
+// The outputs with an app's sound on them. Paused apps count too, unless it's only about what's playing.
+function outputsInUse(outputs, apps, playingOnly) {
+    return outputs.filter(o => o && apps.some(a => a && a.deviceIndex === o.index && !(playingOnly && a.corked)))
+}
+
+// The outputs whose volume matters now: the default one, then any other an app is on.
+function usedOutputs(outputs, apps, defaultOutput) {
+    const others = outputsInUse(outputs, apps).filter(o => !defaultOutput || o.index !== defaultOutput.index)
+    return defaultOutput ? [defaultOutput].concat(others) : others
+}
+
+// The outputs a volume alert shows, at most four; the one that changed is always among them.
+var VOLUME_ROWS = 4
+function volumeRows(used, changed) {
+    const rows = used.slice(0, VOLUME_ROWS)
+    if (changed && !rows.some(o => o.index === changed.index)) {
+        if (rows.length === VOLUME_ROWS)
+            rows.pop()
+        rows.push(changed)
+    }
+    return rows
+}
+
+// A device's short name.
+function deviceName(d) {
+    // Virtual devices have no ports.
+    const port = d.ports && d.ports.length ? d.ports[d.activePortIndex] : null
+    return deviceLabel(d.description, port ? port.description : "")
+}
+
+// The output picked for an app, or null while it plays on the default one.
+function ownOutput(app, outputs, defaultOutput) {
+    if (!defaultOutput || app.deviceIndex === defaultOutput.index)
+        return null
+    return outputs.find(o => o.index === app.deviceIndex) || null
+}
+
+// Whether any window (rects) covers part of the pill. Touching edges don't count.
+function windowBehind(windows, pill) {
+    return Array.from(windows || []).some(w => w.x < pill.x + pill.width && w.x + w.width > pill.x
+                                            && w.y < pill.y + pill.height && w.y + w.height > pill.y)
 }
 
 var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -936,6 +988,8 @@ function alertSize(kind, barHeight, radius, a) {
         return { w: 400, h: 100, r: 24 }
     if (kind === "notification" || kind === "job")
         return { w: 400, h: 64, r: 22 }
+    if (kind === "volume" && a && a.outputs && a.outputs.length > 1)
+        return { w: 400, h: 12 + a.outputs.length * 26, r: 22 }
     if (kind === "device")
         return { w: 330, h: 72, r: 24 }
     if (kind === "privacy")

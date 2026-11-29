@@ -1,22 +1,14 @@
 #include "fullscreenwatcher.h"
 
+#include "kwinscript.h"
+
 #include <QDBusConnection>
-#include <QDBusMessage>
-#include <QDBusReply>
-#include <QDir>
-#include <QFile>
-#include <QStandardPaths>
 
 namespace
 {
 const QString kService = QStringLiteral("io.github.alnyz.DynamicIsland");
 const QString kPath = QStringLiteral("/FullScreen");
 const QString kScriptName = QStringLiteral("dynamic-island-fullscreen");
-
-QDBusMessage scripting(const QString &method)
-{
-    return QDBusMessage::createMethodCall(QStringLiteral("org.kde.KWin"), QStringLiteral("/Scripting"), QStringLiteral("org.kde.kwin.Scripting"), method);
-}
 }
 
 FullScreenWatcher::FullScreenWatcher(QObject *parent)
@@ -89,24 +81,7 @@ void FullScreenWatcher::loadScript()
         return;
     }
     m_loaded = true;
-    // KWin loads scripts from a file, so the bundled one is copied out first.
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
-    QDir().mkpath(dir);
-    const QString path = dir + QStringLiteral("/fullscreen.js");
-    QFile::remove(path);
-    if (!QFile::copy(QStringLiteral(":/data/kwin/fullscreen.js"), path)) {
-        qWarning("FullScreenWatcher: could not write %s", qPrintable(path));
-        return;
-    }
-    // A script left over from a crash would still call the old instance.
-    bus.call(scripting(QStringLiteral("unloadScript")) << kScriptName);
-    const QDBusReply<int> id = bus.call(scripting(QStringLiteral("loadScript")) << path << kScriptName);
-    if (!id.isValid() || id.value() < 0) {
-        qWarning("FullScreenWatcher: KWin did not load the script");
-        return;
-    }
-    bus.call(QDBusMessage::createMethodCall(QStringLiteral("org.kde.KWin"), QStringLiteral("/Scripting/Script") + QString::number(id.value()),
-                                            QStringLiteral("org.kde.kwin.Script"), QStringLiteral("run")));
+    KWinScript::load(kScriptName, QStringLiteral(":/data/kwin/fullscreen.js"));
 }
 
 void FullScreenWatcher::unloadScript()
@@ -115,7 +90,7 @@ void FullScreenWatcher::unloadScript()
         return;
     m_loaded = false;
     auto bus = QDBusConnection::sessionBus();
-    bus.call(scripting(QStringLiteral("unloadScript")) << kScriptName);
+    KWinScript::unload(kScriptName);
     bus.unregisterObject(kPath);
     bus.unregisterService(kService);
 }

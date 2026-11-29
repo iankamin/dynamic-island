@@ -1,5 +1,6 @@
 import QtQuick
 import org.kde.kirigami as Kirigami
+import "logic.js" as L
 
 // What the closed pill shows for a moment: a volume or brightness level, a notification, a device, the charger, a picked colour, or a finished job.
 Item {
@@ -24,8 +25,93 @@ Item {
         }
     }
 
+    // Several outputs in use: a row for each, following it while the alert is up.
+    readonly property var volumeRows: a.kind === "volume" && a.outputs && a.outputs.length > 1 ? a.outputs : []
+    Column {
+        objectName: "volumeRows"
+        visible: view.volumeRows.length > 0
+        anchors.verticalCenter: parent.verticalCenter
+        x: 16
+        width: parent.width - 32
+        Repeater {
+            // Counted, not the list itself: each step of a volume key is a new alert, and the rows should only move.
+            model: view.volumeRows.length
+            delegate: Item {
+                id: volumeRow
+                required property int index
+                // Null once its device has gone, which can happen while the alert is up.
+                readonly property var output: view.volumeRows[index] || null
+                visible: output !== null
+                readonly property bool muted: output ? output.muted : false
+                readonly property real level: output ? output.volume / 65536 * 100 : 0
+                readonly property bool changed: output !== null && output.index === view.a.changed
+                objectName: "volumeRow" + index
+                width: parent.width
+                height: 26
+                Kirigami.Icon {
+                    id: rowIcon
+                    objectName: "volumeRowIcon"
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 16
+                    height: 16
+                    source: volumeRow.muted ? "audio-volume-muted-symbolic" : volumeRow.output && volumeRow.output.iconName || "audio-speakers"
+                    fallback: "audio-speakers"
+                    color: palette.windowText
+                    isMask: true
+                }
+                Text {
+                    id: rowName
+                    objectName: "volumeRowName"
+                    anchors.left: rowIcon.right
+                    anchors.leftMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 120
+                    text: volumeRow.output ? L.deviceName(volumeRow.output) : ""
+                    textFormat: Text.PlainText
+                    // The one that's changing stands out.
+                    color: volumeRow.changed ? palette.windowText : palette.placeholderText
+                    font.pixelSize: 12
+                    font.weight: volumeRow.changed ? Font.DemiBold : Font.Normal
+                    elide: Text.ElideMiddle
+                }
+                Rectangle {
+                    anchors.left: rowName.right
+                    anchors.leftMargin: 10
+                    anchors.right: rowText.left
+                    anchors.rightMargin: 6
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: 6
+                    radius: 3
+                    color: palette.button
+                    Rectangle {
+                        objectName: "volumeRowFill"
+                        width: parent.width * Math.min(1, Math.max(0, volumeRow.level / 100))
+                        height: parent.height
+                        radius: 3
+                        color: volumeRow.muted ? palette.mid : volumeRow.changed ? palette.accent : palette.windowText
+                        Behavior on width { NumberAnimation { duration: 120 } }
+                    }
+                }
+                Text {
+                    id: rowText
+                    objectName: "volumeRowText"
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 28
+                    horizontalAlignment: Text.AlignRight
+                    text: Math.round(volumeRow.level)
+                    color: volumeRow.changed ? palette.windowText : palette.placeholderText
+                    font.pixelSize: 13
+                    font.weight: Font.DemiBold
+                    font.features: { "tnum": 1 }
+                }
+            }
+        }
+    }
+
     Row {
-        visible: view.a.kind === "volume" || view.a.kind === "brightness"
+        objectName: "singleLevel"
+        visible: view.volumeRows.length === 0 && (view.a.kind === "volume" || view.a.kind === "brightness")
         anchors.fill: parent
         anchors.leftMargin: 16
         anchors.rightMargin: 16

@@ -11,12 +11,12 @@ QtObject {
         style: { look: "notch", accent: "#0a84ff", coverTint: true, liveBars: true, theme: "dark", translucent: false, color: "", opacity: -1 },
         shape: { height: 32, idleWidth: 180, compactWidth: 260, radius: 12, ears: 8 },
         behaviour: { cycleSeconds: 6, swipeHoldSeconds: 15, pausedMinutes: 5, openOnHover: false, coverLookup: true, lyrics: true, pillLyrics: true, lyricSourcesOff: [],
-                     closeOnFocusLost: false, plasmaClipboard: true },
+                     closeOnFocusLost: false, plasmaClipboard: true, idleScroll: true, dodgeWindows: false, revealDelay: 300 },
         weather: { city: "", latitude: 0, longitude: 0, fahrenheit: false },
         quickButtons: { hidden: [] },
         panel: { time: true, date: true },
         show: { levels: true, notifications: true, privacy: true, devices: true, meetings: true, power: true, jobs: true },
-        idle: { mode: "glances", events: true, battery: true, time: true, weather: true, updates: false, todo: true, activity: true, desktops: true, animateOnHoverOnly: true },
+        idle: { mode: "glances", events: true, battery: true, time: true, weather: true, updates: false, todo: true, activity: true, desktops: true, volumes: true, animateOnHoverOnly: true },
         history: { save: true, days: 7, system: true, apps: true, others: true, off: [] },
         fullScreen: { levels: true, jobs: true, privacy: true, devices: true, power: true, allNotifications: false, urgent: [] }
     })
@@ -62,6 +62,11 @@ QtObject {
         property bool closeOnFocusLost: prefs.defaults.behaviour.closeOnFocusLost
         // Show Plasma's clipboard history, when it has one, instead of keeping another.
         property bool plasmaClipboard: prefs.defaults.behaviour.plasmaClipboard
+        // Scrolling on the idle pill changes the volume.
+        property bool idleScroll: prefs.defaults.behaviour.idleScroll
+        // Hide while a window is behind the island; waiting this long (ms) at the edge above it brings it out.
+        property bool dodgeWindows: prefs.defaults.behaviour.dodgeWindows
+        property int revealDelay: prefs.defaults.behaviour.revealDelay
         property bool coverLookup: prefs.defaults.behaviour.coverLookup
         property bool lyrics: prefs.defaults.behaviour.lyrics
         // The pill shows the line being sung instead of the title.
@@ -115,6 +120,8 @@ QtObject {
         // KDE's current Activity, and a pager for the virtual desktops.
         property bool activity: prefs.defaults.idle.activity
         property bool desktops: prefs.defaults.idle.desktops
+        // Each output's volume, while more than one has something playing.
+        property bool volumes: prefs.defaults.idle.volumes
         property bool animateOnHoverOnly: prefs.defaults.idle.animateOnHoverOnly
         property string animation: ""
     }
