@@ -60,8 +60,8 @@ Item {
         packages: tab.aurPackages
         status: tab.aurHelper ? L.updatesText(tab.aurCount) : "needs paru or yay"
         button: "AUR Update"
-        toolTip: "Opens a terminal where you can review the changes first"
-        diffTip: "What changed since your last review, on the AUR website"
+        toolTip: "Opens a terminal that only asks for your password, unless the update stops.\nCheck what changed first: it doesn't show you."
+        diffTip: "What changed since the version you have, on the AUR website.\nIf that can't be found, since your last review."
         judge: L.pkgbuildChecksums
         skipsTip: "Something it downloads isn't checked: look for SKIP in its PKGBUILD.\nThat's normal for Git sources and signature files."
         onClicked: tab.aurUpgradeRequested()
@@ -173,7 +173,7 @@ Item {
                         onClicked: tab.linkRequested(row.modelData.link)
                     }
                     QQC.ToolTip.visible: linkArea.containsMouse
-                    QQC.ToolTip.text: row.modelData.diff ? side.diffTip : "Every change on the AUR website, as there's no review to compare with"
+                    QQC.ToolTip.text: row.modelData.diff ? side.diffTip : "Every change on the AUR website, as there's nothing to compare with"
                     QQC.ToolTip.delay: 500
                 }
                 Text {

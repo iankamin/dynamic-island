@@ -1,6 +1,7 @@
 #include "updateswatcher.h"
 #include <QFile>
 #include <QFileSystemWatcher>
+#include <QHash>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QStandardPaths>
@@ -25,6 +26,36 @@ QString readText(const QString &path)
     return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
 }
 
+QString git(const QString &repo, const QStringList &args)
+{
+    QProcess p;
+    p.setStandardErrorFile(QProcess::nullDevice());
+    p.start(QStringLiteral("git"), QStringList{QStringLiteral("-C"), repo} + args);
+    if (p.waitForFinished(2000) && p.exitStatus() == QProcess::NormalExit)
+        return QString::fromUtf8(p.readAllStandardOutput());
+    p.kill();
+    p.waitForFinished(500);
+    return {};
+}
+
+// The commit to compare an AUR package with: what's installed was built from it. Packages made
+// straight from Git work out their own version, so for those it's the commit last reviewed in paru
+// or yay, if there is one. Updates that ask for nothing but the password don't count as reviews.
+QString compareWith(const QString &clone, const QString &version)
+{
+    if (!QFile::exists(clone + QStringLiteral("/.git")))
+        return {};
+    const QStringList commits = git(clone, {QStringLiteral("rev-list"), QStringLiteral("-n"), QStringLiteral("100"), QStringLiteral("HEAD")}).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    if (!commits.isEmpty()) {
+        const QString versions = git(clone, QStringList{QStringLiteral("grep"), QStringLiteral("-E"), QStringLiteral("^\\s*(epoch|pkgver|pkgrel) = ")}
+                                                + commits + QStringList{QStringLiteral("--"), QStringLiteral(".SRCINFO")});
+        const QString found = UpdatesWatcher::versionCommit(commits, versions, version);
+        if (!found.isEmpty())
+            return found;
+    }
+    return readText(clone + QStringLiteral("/.git/AUR_SEEN")).trimmed();
+}
+
 // Adds link, diff and source to the rows. helper is the AUR helper, or empty for official packages.
 QVariantList withLinks(QVariantList list, const QString &helper = QString())
 {
@@ -38,9 +69,8 @@ QVariantList withLinks(QVariantList list, const QString &helper = QString())
         const QStringList desc = readText(QStringLiteral("/var/lib/pacman/local/%1-%2/desc").arg(name, from)).split(QLatin1Char('\n'));
         const qsizetype at = desc.indexOf(QStringLiteral("%BASE%"));
         const QString base = at >= 0 && at + 1 < desc.size() ? desc.at(at + 1) : name;
-        // Both helpers keep the commit last reviewed here.
         const QString link = helper.isEmpty() ? UpdatesWatcher::officialLink(base, from, to)
-                                              : UpdatesWatcher::aurLink(base, readText(clones + base + QStringLiteral("/.git/AUR_SEEN")).trimmed());
+                                              : UpdatesWatcher::aurLink(base, compareWith(clones + base, from));
         row.insert(QStringLiteral("link"), link);
         row.insert(QStringLiteral("diff"), helper.isEmpty() || link.contains(QStringLiteral("/diff/")));
         row.insert(QStringLiteral("source"), helper.isEmpty() ? UpdatesWatcher::officialSource(base, to) : UpdatesWatcher::aurSource(base));
@@ -227,14 +257,33 @@ std::optional<QVariantList> UpdatesWatcher::parseAur(int exitCode, const QByteAr
     return std::nullopt;
 }
 
-QString UpdatesWatcher::aurLink(const QString &base, const QString &seen)
+QString UpdatesWatcher::versionCommit(const QStringList &commits, const QString &versions, const QString &version)
+{
+    // commit:.SRCINFO:	pkgver = 1.0
+    static const QRegularExpression line(QStringLiteral("^([0-9a-f]{40}):\\.SRCINFO:\\s*(epoch|pkgver|pkgrel) = (.+?)\\s*$"), QRegularExpression::MultilineOption);
+    QHash<QString, QHash<QString, QString>> parts;
+    for (auto it = line.globalMatch(versions); it.hasNext();) {
+        const QRegularExpressionMatch m = it.next();
+        parts[m.captured(1)].insert(m.captured(2), m.captured(3));
+    }
+    QString found;
+    for (const QString &commit : commits) {
+        const QHash<QString, QString> p = parts.value(commit);
+        const QString epoch = p.value(QStringLiteral("epoch"));
+        if (version == (epoch.isEmpty() ? QString() : epoch + QLatin1Char(':')) + p.value(QStringLiteral("pkgver")) + QLatin1Char('-') + p.value(QStringLiteral("pkgrel")))
+            found = commit;
+    }
+    return found;
+}
+
+QString UpdatesWatcher::aurLink(const QString &base, const QString &since)
 {
     static const QRegularExpression commit(QStringLiteral("^[0-9a-f]{40}$"));
     const QString branch = QStringLiteral("/?h=") + QString::fromLatin1(QUrl::toPercentEncoding(base));
     const QString site = QStringLiteral("https://aur.archlinux.org/cgit/aur.git/");
     // Without id, it compares with the newest commit.
-    return commit.match(seen).hasMatch() ? site + QStringLiteral("diff") + branch + QStringLiteral("&id2=") + seen
-                                         : site + QStringLiteral("log") + branch;
+    return commit.match(since).hasMatch() ? site + QStringLiteral("diff") + branch + QStringLiteral("&id2=") + since
+                                          : site + QStringLiteral("log") + branch;
 }
 
 QString UpdatesWatcher::aurSource(const QString &base)
@@ -252,27 +301,34 @@ QString UpdatesWatcher::officialSource(const QString &base, const QString &to)
     return archProject(base) + QStringLiteral("raw/") + archTag(to) + QStringLiteral("/.SRCINFO");
 }
 
-// No $ in the scripts: both Konsole and systemd-run would fill in variables.
+namespace
+{
+// Runs quiet, which only asks for the password. If it stops, it explains and offers to run ask, the
+// same update with all its questions. No $ in here: both Konsole and systemd-run would fill in variables.
+QString quietScript(const QString &quiet, const QString &ask, const QString &advice)
+{
+    return QStringLiteral(R"(if ! %1; then
+    echo
+    echo "The update stopped. No conflict was forced. %3"
+    read -rp "Press Enter to run it again with questions, or close this window. " &&
+        { %2 || read -rp "It stopped again. Press Enter to close this window. "; }
+fi)").arg(quiet, ask, advice);
+}
+}
+
 QString UpdatesWatcher::upgradeScript(const QString &helper)
 {
     const QString ask = helper.isEmpty() ? QStringLiteral("sudo pacman -Syu") : helper + QStringLiteral(" -Syu --repo");
     // --sudoloop asks for the password at the start and keeps it from timing out.
-    const QString quiet = ask + (helper.isEmpty() ? QStringLiteral(" --noconfirm") : QStringLiteral(" --sudoloop --noconfirm"));
-    return QStringLiteral(R"(if ! %1; then
-    echo
-    echo "The update stopped. No conflict was forced. Check the messages above and https://archlinux.org/news"
-    echo "Don't install anything else until a full update has worked."
-    read -rp "Press Enter to run it again with questions, or close this window. " &&
-        { %2 || read -rp "It stopped again. Press Enter to close this window. "; }
-fi)").arg(quiet, ask);
+    return quietScript(ask + (helper.isEmpty() ? QStringLiteral(" --noconfirm") : QStringLiteral(" --sudoloop --noconfirm")), ask,
+                       QStringLiteral("Check the messages above and https://archlinux.org/news, and don't install anything else until a full update has worked."));
 }
 
 QString UpdatesWatcher::aurUpgradeScript(const QString &helper)
 {
-    // Build scripts shouldn't get to use a password entered for something else.
-    return QStringLiteral(R"(sudo -k
-%1 -Sua
-read -rp "Press Enter to close this window. ")").arg(helper);
+    const QString ask = helper + QStringLiteral(" -Sua");
+    // No --sudoloop, and sudo -k forgets a password entered before: build scripts could use it.
+    return QStringLiteral("sudo -k\n") + quietScript(ask + QStringLiteral(" --noconfirm"), ask, QStringLiteral("Check the messages above."));
 }
 
 QStringList UpdatesWatcher::terminalCommand(const QString &script, bool systemd)

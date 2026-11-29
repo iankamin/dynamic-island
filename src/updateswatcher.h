@@ -39,10 +39,13 @@ public:
     // `paru -Qua` or `yay -Qua`. Both exit 1 when there's nothing to update and when they fail, but
     // only a failure prints an error. Nothing when it failed.
     static std::optional<QVariantList> parseAur(int exitCode, const QByteArray &out, const QByteArray &err);
-    // What changed in a package (by its base, which split packages share) since the commit last
-    // reviewed in paru or yay. Without one it's the history: the last commit's diff alone could
-    // leave out changes from before it.
-    static QString aurLink(const QString &base, const QString &seen);
+    // What changed in a package (by its base, which split packages share) since a commit. Without
+    // one it's the history: the last commit's diff alone could leave out changes from before it.
+    static QString aurLink(const QString &base, const QString &since);
+    // The commit a version was built from, or empty. commits are newest first, and versions is what
+    // `git grep` finds of their epoch, pkgver and pkgrel. Of several with that version it's the
+    // oldest, as it isn't known which was built: the diff may then show too much, never too little.
+    static QString versionCommit(const QStringList &commits, const QString &versions, const QString &version);
     static QString aurSource(const QString &base);
     // The same for official packages, from Arch's GitLab, which has a tag for each version.
     static QString officialLink(const QString &base, const QString &from, const QString &to);
@@ -51,7 +54,8 @@ public:
     // pacman. It only asks for the password. Every other question gets its default answer, which for
     // a conflict is to stop; then it can be run again with the questions.
     static QString upgradeScript(const QString &helper);
-    // The same for AUR packages, with all of the helper's questions, so their changes can be reviewed.
+    // The same for AUR packages. Nobody has to have reviewed their build scripts, so it only asks for
+    // the password when it's needed, mostly to install what was built, and doesn't keep it going.
     static QString aurUpgradeScript(const QString &helper);
     // Opens a terminal for a script. With systemd it starts in a unit of its own, so it can't be
     // closed with the island in the middle of an upgrade. Konsole may move itself to one anyway.

@@ -516,6 +516,22 @@ private Q_SLOTS:
             QCOMPARE(UpdatesWatcher::aurLink(QStringLiteral("foo-bin"), none), QStringLiteral("https://aur.archlinux.org/cgit/aur.git/log/?h=foo-bin"));
     }
 
+    void testVersionCommit()
+    {
+        const QString a(40, QLatin1Char('a')), b(40, QLatin1Char('b')), c(40, QLatin1Char('c')), d(40, QLatin1Char('d'));
+        const auto info = [](const QString &commit, const QString &text) { return commit + QStringLiteral(":.SRCINFO:\t") + text + QLatin1Char('\n'); };
+        const QString versions = info(a, QStringLiteral("epoch = 1")) + info(a, QStringLiteral("pkgver = 2.0")) + info(a, QStringLiteral("pkgrel = 1"))
+            + info(b, QStringLiteral("pkgver = 1.0")) + info(b, QStringLiteral("pkgrel = 2")) + info(c, QStringLiteral("pkgver = 1.0"))
+            + info(c, QStringLiteral("pkgrel = 2")) + info(d, QStringLiteral("pkgver = 1.0")) + info(d, QStringLiteral("pkgrel = 1"));
+        const QStringList commits{a, b, c, d};
+        QCOMPARE(UpdatesWatcher::versionCommit(commits, versions, QStringLiteral("1:2.0-1")), a);
+        QCOMPARE(UpdatesWatcher::versionCommit(commits, versions, QStringLiteral("2.0-1")), QString());
+        // Changed without a new version: the oldest shows every change.
+        QCOMPARE(UpdatesWatcher::versionCommit(commits, versions, QStringLiteral("1.0-2")), c);
+        QCOMPARE(UpdatesWatcher::versionCommit(commits, versions, QStringLiteral("1.0-1")), d);
+        QCOMPARE(UpdatesWatcher::versionCommit(commits, QString(), QStringLiteral("1.0-1")), QString());
+    }
+
     void testUpdateSources()
     {
         QCOMPARE(UpdatesWatcher::aurSource(QStringLiteral("foo++")), QStringLiteral("https://aur.archlinux.org/cgit/aur.git/plain/PKGBUILD?h=foo%2B%2B"));
@@ -538,10 +554,11 @@ private Q_SLOTS:
         QVERIFY(pacman.startsWith(QStringLiteral("if ! sudo pacman -Syu --noconfirm; then\n")));
         QVERIFY(pacman.contains(QStringLiteral(" &&\n        { sudo pacman -Syu || read ")));
 
-        // AUR updates always ask, and don't start with a password from before.
+        // AUR build scripts can't use a password from before, or one that's kept going.
         const QString aur = UpdatesWatcher::aurUpgradeScript(QStringLiteral("paru"));
-        QVERIFY(aur.startsWith(QStringLiteral("sudo -k\nparu -Sua\n")));
-        QVERIFY(!aur.contains(QStringLiteral("noconfirm")) && !aur.contains(QStringLiteral("sudoloop")));
+        QVERIFY(aur.startsWith(QStringLiteral("sudo -k\nif ! paru -Sua --noconfirm; then\n")));
+        QVERIFY(aur.contains(QStringLiteral(" &&\n        { paru -Sua || read ")));
+        QVERIFY(!aur.contains(QStringLiteral("sudoloop")));
 
         // Konsole and systemd-run would fill in variables, and nothing forces a conflict.
         for (const QString &script : {yay, pacman, aur}) {
