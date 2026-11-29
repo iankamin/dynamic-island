@@ -30,6 +30,12 @@ QQC.ApplicationWindow {
     // The island is a layer-shell surface, which can't parent a normal window.
     transientParent: null
 
+    FontMetrics {
+        id: systemMetrics
+        font: Qt.application.font
+    }
+    // The closed island's line height, as Island.qml works it out.
+    readonly property real closedLine: L.closedLine(prefs.idle.lineHeight, systemMetrics.height, prefs.shape.height)
     readonly property var calendarUrls: L.toList(prefs.calendar.icsUrls)
     readonly property var disabledUrls: L.toList(prefs.calendar.disabled)
     readonly property var hiddenButtons: L.toList(prefs.quickButtons.hidden)
@@ -823,6 +829,30 @@ QQC.ApplicationWindow {
                         nameFilters: ["Animations (*.gif *.webp)"]
                         onAccepted: win.prefs.idle.animation = selectedFile.toString()
                         onRejected: artPicker.currentIndex = artPicker.current.startsWith("builtin:") ? artPicker.indexOfValue(artPicker.current) : 4
+                    }
+                    Item { Kirigami.FormData.isSection: true }
+                    QQC.CheckBox {
+                        objectName: "lineHeightSystem"
+                        Kirigami.FormData.label: "Line height:"
+                        text: "Match the system (" + Math.round(systemMetrics.height) + " px)"
+                        checked: win.prefs.idle.lineHeight === 0
+                        // Starts from the size it already has.
+                        onToggled: win.prefs.idle.lineHeight = checked ? 0 : Math.round(win.closedLine)
+                    }
+                    SliderRow {
+                        objectName: "lineHeightSlider"
+                        enabled: win.prefs.idle.lineHeight !== 0
+                        from: L.LINE_MIN; to: L.lineMax(win.prefs.shape.height); suffix: " px"
+                        value: Math.round(win.closedLine)
+                        onMoved: v => win.prefs.idle.lineHeight = v
+                    }
+                    QQC.Label {
+                        objectName: "lineHeightNote"
+                        Layout.maximumWidth: 360
+                        text: L.lineHeightNote(win.closedLine, win.prefs.shape.height) + " Music, timers and downloads use it too."
+                        wrapMode: Text.Wrap
+                        opacity: 0.7
+                        font: Kirigami.Theme.smallFont
                     }
                 }
             }

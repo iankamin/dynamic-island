@@ -435,6 +435,7 @@ Window {
         onTakesKeyboardChanged: InputRegion.setKeyboard(root, wantsKeyboard, takesKeyboard)
         closeOnFocusLost: prefs.behaviour.closeOnFocusLost
         barHeight: prefs.shape.height
+        wantedLine: prefs.idle.lineHeight
         idleWidth: prefs.shape.idleWidth
         compactWidth: prefs.shape.compactWidth
         cornerRadius: prefs.shape.radius

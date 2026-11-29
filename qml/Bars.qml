@@ -13,7 +13,10 @@ Row {
     readonly property bool live: running && level >= 0
     property real phase: 0
 
-    spacing: 2
+    // 1 is the size for a 14 px high meter.
+    property real grow: 1
+
+    spacing: Math.round(2 * grow)
     height: 14
 
     // Keeps the bars from moving in lockstep while following the level. Moved on with each new
@@ -27,24 +30,24 @@ Row {
             id: bar
             required property int index
             objectName: "bar" + index
-            width: 3
+            width: Math.round(3 * bars.grow)
             radius: 1
             color: bars.color
             anchors.bottom: parent.bottom
             // Reads running so it settles back to 3 when the loop stops; an assignment would break the binding.
-            height: bars.live ? L.barHeight(bars.level, bar.index, bars.phase) : (bars.running, 3)
+            height: bars.live ? L.barHeight(bars.level, bar.index, bars.phase) * bars.grow : (bars.running, 3 * bars.grow)
 
             SequentialAnimation on height {
                 running: bars.running && !bars.live
                 loops: Animation.Infinite
 
                 NumberAnimation {
-                    to: [14, 10, 13, 11][bar.index]
+                    to: [14, 10, 13, 11][bar.index] * bars.grow
                     duration: [380, 520, 430, 490][bar.index]
                     easing.type: Easing.InOutSine
                 }
                 NumberAnimation {
-                    to: [3, 4, 2, 3][bar.index]
+                    to: [3, 4, 2, 3][bar.index] * bars.grow
                     duration: [380, 520, 430, 490][bar.index]
                     easing.type: Easing.InOutSine
                 }

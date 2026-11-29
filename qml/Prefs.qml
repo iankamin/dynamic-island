@@ -16,7 +16,7 @@ QtObject {
         quickButtons: { hidden: [] },
         panel: { time: true, date: true },
         show: { levels: true, notifications: true, privacy: true, devices: true, meetings: true, power: true, jobs: true },
-        idle: { mode: "glances", events: true, battery: true, time: true, weather: true, updates: false, todo: true, activity: true, desktops: true, volumes: true, animateOnHoverOnly: true },
+        idle: { mode: "glances", events: true, battery: true, time: true, weather: true, updates: false, todo: true, activity: true, desktops: true, volumes: true, animateOnHoverOnly: true, lineHeight: 0 },
         history: { save: true, days: 7, system: true, apps: true, others: true, off: [] },
         fullScreen: { levels: true, jobs: true, privacy: true, devices: true, power: true, allNotifications: false, urgent: [] }
     })
@@ -123,6 +123,8 @@ QtObject {
         // Each output's volume, while more than one has something playing.
         property bool volumes: prefs.defaults.idle.volumes
         property bool animateOnHoverOnly: prefs.defaults.idle.animateOnHoverOnly
+        // The closed pill's line height in px; 0 matches the system font's.
+        property int lineHeight: prefs.defaults.idle.lineHeight
         property string animation: ""
     }
 

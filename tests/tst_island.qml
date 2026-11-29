@@ -38,6 +38,8 @@ Item {
         }
     }
 
+    FontMetrics { id: systemFont }
+
     Component {
         id: timerFake
         QtObject {
@@ -263,7 +265,7 @@ Item {
             // Names are shown as they are, never as markup, and long ones are cut short.
             compare(name.textFormat, Text.PlainText)
             island.kdeActivity = ({ id: "2", name: "A really long name for an Activity", icon: "" })
-            compare(name.width, 110)
+            compare(name.width, island.px(110))
             compare(findChild(island, "glanceActivityIcon").source, "activities")
         }
 
@@ -546,7 +548,7 @@ Item {
             island.refreshGlance()
             compare(island.glance.kind, "todo")
             compare(findChild(island, "glanceTitle").text, "Send invoice")
-            tryCompare(island, "width", 250)
+            tryCompare(island, "width", island.px(250))
             let ticked = ""
             island.todoDone.connect(id => ticked = id)
             mouseClick(findChild(island, "glanceTodoCheck"))
@@ -567,7 +569,7 @@ Item {
             island.refreshGlance()
             const join = findChild(island, "glanceJoin")
             tryCompare(join, "visible", true)
-            tryCompare(island, "width", 290)
+            tryCompare(island, "width", island.px(290))
             mouseClick(join)
             compare(link, "https://meet.google.com/x")
             compare(island.open, false)
@@ -614,6 +616,148 @@ Item {
             mouseClick(chip)
             compare(island.open, true)
             compare(findChild(island, "homePanel").tab, "notifications")
+        }
+
+        // The space above and below an item, and around a text's digits as they're drawn.
+        function spaceAround(island, item) {
+            return [item.mapToItem(island, 0, 0).y, island.height - item.mapToItem(island, 0, item.height).y]
+        }
+        function spaceAroundDigits(island, text) {
+            const base = text.mapToItem(island, 0, text.baselineOffset).y
+            fuzzyCompare(base, Math.round(base), 0.01, text.objectName + " is on a whole pixel")
+            return [Math.round(base) - island.digitHeight, island.height - Math.round(base)]
+        }
+
+        function test_closed_contents_are_centered_and_match() {
+            const { island } = make(null)
+            island.battery = 81
+            island.glances = ({ battery: true, time: true, updates: true, desktops: true })
+            island.desktops = [{ id: "a", number: 1, current: true }, { id: "b", number: 2, current: false }, { id: "c", number: 3, current: false }]
+            island.updates = 14
+            island.newNotifications = 3
+            island.micApps = ["Discord"]
+            island.shelf = ["file:///a"]
+            island.refreshGlance()
+            const get = name => findChild(island, name)
+            const ring = get("batteryRing")
+            tryCompare(ring, "visible", true)
+            for (const [h, line] of [[24, 0], [24, 20], [28, 0], [29, 0], [29, 12], [29, 18], [29, 25], [30, 0], [32, 0], [32, 21], [33, 40], [48, 0], [48, 44]]) {
+                const at = " at " + h + " with line " + line
+                island.barHeight = h
+                island.wantedLine = line
+                tryCompare(island, "height", h)
+                tryVerify(() => island.width === island.size.w, 5000, "width" + at)
+                waitForRendering(island, 100)
+                for (const name of ["desktopPill0", "batteryRing", "historyChip", "micDot"]) {
+                    const [above, below] = spaceAround(island, get(name))
+                    compare(above, below, name + at)
+                    if (name !== "micDot")
+                        compare(get(name).height, island.chipHeight, name + at)
+                }
+                for (const name of ["desktopNumber", "glanceTime", "glanceUpdates", "historyChipText", "shelfCount"]) {
+                    const [above, below] = spaceAroundDigits(island, get(name))
+                    // An odd pixel can't be split; it goes below.
+                    verify(below - above === 0 || below - above === 1, name + at + ": " + above + " above, " + below + " below")
+                    compare(get(name).font.pointSize, get("glanceTime").font.pointSize, name + at)
+                }
+                // Nothing runs into its neighbour or off the end.
+                const row = get("glanceRow"), chip = get("historyChip")
+                const left = i => i.mapToItem(island, 0, 0).x, right = i => i.mapToItem(island, i.width, 0).x
+                verify(left(row) >= 0, "row starts inside" + at)
+                verify(right(row) <= left(chip), "row and chip" + at)
+                verify(right(chip) <= left(ring), "chip and ring" + at)
+                verify(right(ring) <= left(get("indicators")), "ring and indicators" + at)
+            }
+        }
+
+        function test_line_height_matches_the_system_font() {
+            const { island } = make(null)
+            systemFont.font = Qt.application.font
+            compare(island.lineHeight, Math.min(systemFont.height, L.lineMax(32)))
+            if (Qt.application.font.pointSize > 0 && systemFont.height <= L.lineMax(32))
+                fuzzyCompare(island.textPoints, Qt.application.font.pointSize, 0.001)
+            // A line height of its own changes the text with it.
+            island.wantedLine = 24
+            systemFont.font.pointSize = island.textPoints
+            fuzzyCompare(systemFont.height, 24, 1)
+            compare(island.chipHeight, 24)
+            island.barHeight = 33
+            compare(island.chipHeight, 25)
+            island.wantedLine = 0
+            compare(island.lineHeight, Math.min(island.lineHeight, L.lineMax(33)))
+        }
+
+        function test_clock_never_runs_into_the_ring_on_the_narrowest_pill() {
+            const { island } = make(null)
+            island.idleWidth = 100
+            island.battery = 81
+            island.updates = 14
+            island.weather = { temperature: -12, code: 0 }
+            const ring = findChild(island, "batteryRing"), row = findChild(island, "glanceRow")
+            for (const glances of [{ battery: true, time: true }, { battery: true, time: true, updates: true }, { battery: true, time: true, weather: true, updates: true }, { time: true, updates: true }]) {
+                island.glances = glances
+                island.refreshGlance()
+                for (const [h, line] of [[24, 0], [29, 0], [29, 25], [48, 44]]) {
+                    const at = JSON.stringify(glances) + " at " + h + " with line " + line
+                    island.barHeight = h
+                    island.wantedLine = line
+                    waitForRendering(island, 100)
+                    const right = () => row.mapToItem(island, row.width, 0).x
+                    tryVerify(() => island.width === island.size.w && row.mapToItem(island, 0, 0).x >= 0
+                              && right() <= (ring.visible ? ring.mapToItem(island, 0, 0).x : island.width), 5000, at)
+                }
+            }
+        }
+
+        function test_low_battery_fits_the_narrowest_pill() {
+            const { island } = make(null)
+            island.idleWidth = 100
+            for (const [h, line] of [[24, 0], [29, 0], [29, 25], [32, 0], [48, 44]]) {
+                island.barHeight = h
+                island.wantedLine = line
+                island.battery = 12
+                island.refreshGlance()
+                tryCompare(island, "width", island.size.w)
+                const title = findChild(island, "glanceTitle")
+                compare(title.text, "12%")
+                compare(title.truncated, false, "at " + h)
+                const row = findChild(island, "glanceRow")
+                verify(row.width < island.width, row.width + " < " + island.width + " at " + h)
+            }
+        }
+
+        function test_turn_dots_stay_below_the_title() {
+            const { island } = make({ track: "gypq" }, true)
+            for (const h of [24, 29, 32, 48]) {
+                island.barHeight = h
+                tryCompare(island, "height", h)
+                const dots = findChild(island, "dots")
+                const title = findChild(island, "compactTitle")
+                tryVerify(() => title.mapToItem(island, 0, title.height).y <= dots.mapToItem(island, 0, 0).y, 1000, "at " + h)
+            }
+        }
+
+        function test_closed_music_and_timer_are_centered() {
+            const music = make({}).island
+            const timer = make(null, true).island
+            for (const [h, line] of [[24, 0], [29, 0], [29, 25], [32, 0], [48, 44]]) {
+                const at = " at " + h + " with line " + line
+                for (const island of [music, timer]) {
+                    island.barHeight = h
+                    island.wantedLine = line
+                    tryCompare(island, "height", h)
+                }
+                const title = findChild(music, "compactTitleText"), bars = findChild(music, "bars")
+                tryVerify(() => { const [above, below] = spaceAround(music, bars); return above === below }, 1000, "bars" + at)
+                compare(bars.height, music.chipHeight)
+                tryVerify(() => Math.abs(title.mapToItem(music, 0, title.baselineOffset).y % 1) < 0.01, 1000, "title settles" + at)
+                for (const [island, text] of [[music, title], [timer, findChild(timer, "timerText")]]) {
+                    const [above, below] = spaceAroundDigits(island, text)
+                    verify(below - above === 0 || below - above === 1, text.objectName + at + ": " + above + " above, " + below + " below")
+                }
+                const box = findChild(music, "compactTitle")
+                verify(box.mapToItem(music, box.width, 0).x < bars.mapToItem(music, 0, 0).x)
+            }
         }
 
         function test_battery_ring_tooltip() {
@@ -681,7 +825,7 @@ Item {
             island.palette.accent = "#0a84ff"
             waitForRendering(island)
             const at = (dx, dy) => {
-                const p = ring.mapToItem(island, 7 + dx * 3.9, 7 + dy * 3.9)
+                const p = ring.mapToItem(island, ring.width * (7 + dx * 3.9) / 14, ring.height * (7 + dy * 3.9) / 14)
                 return grabImage(island).pixel(Math.floor(p.x), Math.floor(p.y))
             }
             const blue = c => c.b > 0.5 && c.b > c.r + 0.3
@@ -709,9 +853,9 @@ Item {
             island.now = () => new Date(2026, 9, 23, 16, 35)
             island.calendar = { upNext: () => [{ title: "Quarterly planning review with the whole design team", start: new Date(2026, 9, 23, 17, 0), end: new Date(2026, 9, 23, 18, 0), allDay: false }] }
             island.refreshGlance()
-            tryCompare(island, "width", 230)
+            tryCompare(island, "width", island.px(230))
             island.newNotifications = 3
-            tryVerify(() => island.width > 230)
+            tryVerify(() => island.width > island.px(230))
             const chip = findChild(island, "historyChip")
             const row = findChild(island, "glanceRow")
             const chipX = chip.mapToItem(island, 0, 0).x
@@ -1404,11 +1548,11 @@ Item {
             compare(island.wantsLevel, true)
             const bar = findChild(island, "bar1")
             island.audioLevel = 0
-            tryCompare(bar, "height", 3)
+            tryCompare(bar, "height", 3 * findChild(island, "bars").grow)
             island.audioLevel = 1
             tryVerify(() => bar.height > 8)
             island.audioLevel = 0
-            tryCompare(bar, "height", 3)
+            tryCompare(bar, "height", 3 * findChild(island, "bars").grow)
             // Paused: no level wanted and the bars rest.
             const paused = make({ playbackStatus: L.Status.Paused }).island
             compare(paused.wantsLevel, false)
@@ -1566,7 +1710,7 @@ Item {
             compare(island.glance.kind, "deviceLow")
             compare(findChild(island, "glanceTitle").text, "Noise Earbuds")
             compare(findChild(island, "glanceDetail").text, "9%")
-            tryCompare(island, "width", 230)
+            tryCompare(island, "width", island.px(230))
         }
 
         function fakeCalendar() {

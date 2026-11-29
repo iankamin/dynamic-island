@@ -338,7 +338,7 @@ TestCase {
         compare(g([{}, {}]).kind, "clock")
         compare(g([{}, {}]).showVolumes, true)
         compare(g([{}, {}], { time: true }).showVolumes, false)
-        compare(L.workspaceRoom(g([{}, {}]), 0, [], 2), 2 * 52 + 8 + 32)
+        compare(L.workspaceRoom(g([{}, {}]), 0, [], 2), 2 * 54 + 8 + 32)
     }
 
     function test_window_behind() {
@@ -855,6 +855,39 @@ TestCase {
         compare(L.holidayEvents(evs, false).map(e => e.title), ["Diwali"])
         const merged = L.mergeEvents(all, [{ title: "Standup", start: new Date(2026, 9, 30, 9) }])
         compare(merged.map(e => e.title), ["Karva Chauth", "Standup", "Diwali"])
+    }
+
+    function test_closed_line_height() {
+        // The system's unless one is set, and never too high for the pill.
+        compare(L.closedLine(0, 17.69, 29), 17.69)
+        compare(L.closedLine(22, 17.69, 29), 22)
+        compare(L.closedLine(40, 17.69, 29), 25)
+        compare(L.closedLine(0, 30, 24), 20)
+        compare(L.closedLine(3, 17.69, 29), L.LINE_MIN)
+        compare(L.closedChip(17.69, 29), 19)
+        compare(L.closedChip(17.69, 30), 18)
+        compare(L.closedChip(19, 29), 19)
+        for (let h = 24; h <= 48; h++) {
+            for (let line = L.LINE_MIN; line <= L.lineMax(h); line += 0.5) {
+                const chip = L.closedChip(line, h)
+                // As high as the line or a pixel more, with the same whole number of pixels above and below.
+                verify(chip >= line && chip < line + 2, line + " on " + h + " gave " + chip)
+                compare((h - chip) % 2, 0, line + " on " + h)
+                verify((h - chip) / 2 >= 2, line + " on " + h)
+            }
+            for (const size of [5, 7.4, 10, 13])
+                compare((h - L.closedFit(size, h)) % 2, 0, size + " on " + h)
+        }
+        compare(L.lineHeightNote(18, 30), "Icons, buttons and the battery ring are 18 px, with 6 px above and below.")
+        compare(L.lineHeightNote(17.69, 29), "Icons, buttons and the battery ring are 19 px, with 5 px above and below."
+                + " That's 1 px more than the text's line, to stay centred in the island's 29 px.")
+    }
+
+    function test_clock_room() {
+        compare(L.clockRoom(40, 0, 0), 64)
+        // Room for the row left of the middle, and for the ring right of it.
+        compare(L.clockRoom(40, 19, 12), 2 * (20 - 12 + 8 + 19 + 12))
+        compare(L.clockRoom(40, 19, 40), 2 * (20 + 40 + 8))
     }
 
     function test_power_profile() {

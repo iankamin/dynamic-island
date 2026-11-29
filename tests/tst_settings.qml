@@ -101,6 +101,37 @@ TestCase {
         compare(button.enabled, false)
     }
 
+    function test_line_height_setting() {
+        const { prefs, win } = make()
+        win.page = 3
+        waitForRendering(win.contentItem)
+        const find = name => findChild(win.contentItem, name)
+        const system = find("lineHeightSystem"), slider = find("lineHeightSlider"), note = find("lineHeightNote")
+        compare(prefs.idle.lineHeight, 0)
+        verify(system.checked)
+        verify(/^Match the system \(\d+ px\)$/.test(system.text), system.text)
+        compare(slider.enabled, false)
+        // Turning it off starts from the size it already has.
+        const before = slider.value
+        mouseClick(system)
+        compare(prefs.idle.lineHeight, before)
+        compare(slider.enabled, true)
+        slider.moved(15)
+        compare(prefs.idle.lineHeight, 15)
+        compare(slider.value, 15)
+        prefs.shape.height = 29
+        verify(note.text.startsWith("Icons, buttons and the battery ring are 15 px, with 7 px above and below."), note.text)
+        // The island got lower than the line: it shows what's really used.
+        slider.moved(25)
+        prefs.shape.height = 24
+        compare(slider.to, 20)
+        compare(slider.value, 20)
+        mouseClick(system)
+        compare(prefs.idle.lineHeight, 0)
+        compare(slider.enabled, false)
+        prefs.reset()
+    }
+
     function test_close_and_clipboard_choices() {
         const { prefs, win } = make()
         win.page = 1

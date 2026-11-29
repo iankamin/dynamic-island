@@ -454,6 +454,34 @@ function idleGlance(o) {
 }
 
 // The idle pill's pager: at most this many desktops, with this gap between their pills.
+// Everything on the closed pill shares one line height: the system font's, or the one set in
+// Settings (wanted, 0 for the system's). At least 2 px stay free above and below.
+var LINE_MIN = 12
+function lineMax(height) {
+    return height - 4
+}
+function closedLine(wanted, system, height) {
+    return Math.max(LINE_MIN, Math.min(lineMax(height), wanted > 0 ? wanted : system))
+}
+// A whole size, odd or even like the pill's height, so the same space is left above and below:
+// 18 px on a 29 px pill would have 6 above and 5 below.
+function closedFit(size, height) {
+    const odd = height % 2
+    return odd + 2 * Math.round((size - odd) / 2)
+}
+// The height of icons, buttons and the battery ring: the line's, with a pixel more where centring
+// needs it. Never less, so the text always fits.
+function closedChip(line, height) {
+    const whole = Math.ceil(line - 0.05)
+    return whole + (height - whole) % 2
+}
+// What Settings says about a line height on a pill this high.
+function lineHeightNote(line, height) {
+    const chip = closedChip(line, height)
+    return "Icons, buttons and the battery ring are " + chip + " px, with " + (height - chip) / 2 + " px above and below."
+        + (chip !== Math.round(line) ? " That's 1 px more than the text's line, to stay centred in the island's " + height + " px." : "")
+}
+
 var PAGER_MAX = 9
 var PAGER_GAP = 4
 
@@ -468,38 +496,47 @@ function pagerDesktops(desktops) {
 }
 
 // A pill fits its number: two digits need a little more room.
-function pagerPillWidth(number) {
-    return number < 10 ? 20 : 26
+function pagerPillWidth(number, scale) {
+    return Math.round((number < 10 ? 20 : 26) * (scale || 1))
 }
 
-function pagerWidth(desktops) {
-    return desktops.reduce((w, d) => w + pagerPillWidth(d.number), 0) + Math.max(0, desktops.length - 1) * PAGER_GAP
+function pagerWidth(desktops, scale) {
+    return desktops.reduce((w, d) => w + pagerPillWidth(d.number, scale), 0) + Math.max(0, desktops.length - 1) * PAGER_GAP
+}
+
+// The least width for a clock glance: its row, and the battery ring at the right end when there
+// is one. The row then sits shift px left of the middle.
+function clockRoom(rowWidth, ring, shift) {
+    if (!ring)
+        return Math.ceil(rowWidth) + 24
+    return Math.ceil(2 * Math.max(rowWidth / 2 + shift + 8, rowWidth / 2 - shift + 8 + ring + 12))
 }
 
 // Each output's volume on the idle pill: its icon, a gap, and room for "100%".
-var VOLUME_WIDTH = 14 + 4 + 34
+var VOLUME_WIDTH = 16 + 4 + 34
 var VOLUME_GAP = 8
 
 // The room the idle pill needs for a clock glance with the Activity, the desktops or the outputs'
 // volumes in it, 0 without any. Groups are 7 px either side of a 1 px line. The battery ring sits
-// outside the centred row.
-function workspaceRoom(glance, nameWidth, desktops, volumes) {
+// outside the centred row. scale is for a 16 px line; nameWidth is measured at its real size.
+function workspaceRoom(glance, nameWidth, desktops, volumes, scale) {
     if (glance.kind !== "clock" || (!glance.showActivity && !glance.showDesktops && !glance.showVolumes))
         return 0
+    const px = n => Math.ceil(n * (scale || 1))
     const groups = []
     if (glance.showActivity)
-        groups.push(14 + 7 + nameWidth)
+        groups.push(px(16) + px(7) + nameWidth)
     if (glance.showDesktops)
-        groups.push(pagerWidth(desktops))
+        groups.push(pagerWidth(desktops, scale))
     if (glance.showTime)
-        groups.push(40)
+        groups.push(px(40))
     if (glance.showWeather)
-        groups.push(14 + 7 + 32)
+        groups.push(px(16) + px(7) + px(32))
     if (glance.updates > 0)
-        groups.push(14 + 7 + 24)
+        groups.push(px(16) + px(7) + px(24))
     if (glance.showVolumes)
-        groups.push(volumes * VOLUME_WIDTH + (volumes - 1) * VOLUME_GAP)
-    return Math.ceil(groups.reduce((a, b) => a + b, 0)) + (groups.length - 1) * 15 + (glance.showBattery ? 56 : 32)
+        groups.push(volumes * px(VOLUME_WIDTH) + (volumes - 1) * px(VOLUME_GAP))
+    return Math.ceil(groups.reduce((a, b) => a + b, 0)) + (groups.length - 1) * (2 * px(7) + 1) + px(glance.showBattery ? 56 : 32)
 }
 
 // "Ryzen HD Audio Controller Speaker" → "Speaker": the port name when the device name ends with it.

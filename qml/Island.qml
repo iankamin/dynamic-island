@@ -54,16 +54,17 @@ Item {
     // The line's own width, so the pill can grow to fit it rather than scroll it.
     TextMetrics {
         id: lyricMetrics
-        font.pixelSize: 12
+        font.pointSize: island.textPoints
         font.weight: Font.DemiBold
         text: island.pillLyric
     }
     // The width the compact pill needs for the line, and the most it may take on the screen.
-    // 8 + 18 for the cover, 8 either side of the words, 18 for the bars and 10 at the edge.
+    // 8 before the cover, 8 either side of the words and 10 at the edge, besides the cover and the bars.
+    readonly property real compactEnds: 34 + chipHeight + musicBars.width
     readonly property int compactPillWidth: {
         if (!showsLyricLine)
             return compactWidth
-        const room = Math.ceil(lyricMetrics.advanceWidth) + 8 + 18 + 8 + 8 + 18 + 10 + 4
+        const room = Math.ceil(lyricMetrics.advanceWidth + compactEnds) + 4
         if (room <= compactWidth)
             return compactWidth
         // A line that needs a wider pill gets a little air on either side of it.
@@ -110,6 +111,44 @@ Item {
     property int idleWidth: 180
     property int compactWidth: 260
     property int barHeight: 32
+    // The line height on the closed pill, in px; 0 for the system font's.
+    property int wantedLine: 0
+    FontMetrics {
+        id: systemMetrics
+        font: Qt.application.font
+    }
+    FontInfo {
+        id: systemInfo
+        font: Qt.application.font
+    }
+    readonly property real lineHeight: L.closedLine(wantedLine, systemMetrics.height, barHeight)
+    // The system's text size exactly, unless another line height is set. Fonts sized in pixels have no point size.
+    readonly property real textScale: lineHeight / systemMetrics.height
+    readonly property real textPoints: (Qt.application.font.pointSize > 0 ? Qt.application.font.pointSize : systemInfo.pointSize) * textScale
+    // Everything beside the text is this high. fit() is for what's smaller but still centred, and
+    // px() for widths, which were drawn for a 16 px line of 12 px text.
+    readonly property int chipHeight: L.closedChip(lineHeight, barHeight)
+    readonly property real closedScale: Math.max(chipHeight / 16, systemInfo.pixelSize * textScale / 12)
+    function fit(size) { return L.closedFit(size * chipHeight / 16, barHeight) }
+    function px(size) { return Math.round(size * closedScale) }
+    TextMetrics {
+        id: digitMetrics
+        font.pointSize: island.textPoints
+        font.weight: Font.DemiBold
+        text: "0"
+    }
+    readonly property int digitHeight: Math.round(digitMetrics.tightBoundingRect.height)
+    // From the top of the icons and buttons down to the text's baseline. A line has more room above
+    // its digits than below, so centring the line would leave them low: this centres the digits
+    // themselves, on whole pixels. An odd pixel goes below.
+    readonly property int textBaseline: Math.floor((chipHeight + digitHeight) / 2)
+    // Text on the closed pill. Its parent has to be centred in the pill. Placed from the top, as
+    // Qt rounds the middle of an odd height up, which would put the text a pixel low.
+    component PillText: Text {
+        anchors.baseline: parent ? parent.top : undefined
+        anchors.baselineOffset: (parent ? parent.height - island.chipHeight : 0) / 2 + island.textBaseline
+        font.pointSize: island.textPoints
+    }
     property int cornerRadius: 12
     property int earSize: 8
     // Floating capsule instead of a notch joined to the top edge.
@@ -211,12 +250,12 @@ Item {
     readonly property var volumeOutputs: busyOutputs.slice(0, 4)
     TextMetrics {
         id: activityMetrics
-        font.pixelSize: 12
+        font.pointSize: island.textPoints
         font.weight: Font.DemiBold
         text: island.kdeActivity.name || ""
     }
     // A long Activity name is cut short instead of stretching the pill.
-    readonly property int activityNameWidth: Math.min(Math.ceil(activityMetrics.advanceWidth) + 2, 110)
+    readonly property int activityNameWidth: Math.min(Math.ceil(activityMetrics.advanceWidth) + 2, px(110))
     // Repo packages waiting for an update; -1 while unknown. updatePackages lists them.
     property int updates: -1
     property var updatePackages: []
@@ -372,13 +411,16 @@ Item {
     readonly property bool playing: player !== null && player.playbackStatus === L.Status.Playing
 
     readonly property var sizes: ({
-        idle: { w: Math.max(idleMode === "glances" ? L.workspaceRoom(glance, activityNameWidth, pagerDesktops, volumeOutputs.length) : 0,
+        idle: { w: Math.max(idleMode === "glances" ? L.workspaceRoom(glance, activityNameWidth, pagerDesktops, volumeOutputs.length, closedScale) : 0,
+                    // Only the clock's row has a width of its own; the other glances' titles follow the pill's.
+                    idleMode === "glances" && glance.kind === "clock" ? L.clockRoom(glanceRow.implicitWidth, glance.showBattery ? chipHeight : 0, px(10)) : 0,
                     idleMode !== "glances" ? idleWidth
-                    : glance.kind === "event" ? Math.max(idleWidth, glance.link ? 290 : 230)
-                    : glance.kind === "todo" ? Math.max(idleWidth, 250)
-                    : glance.kind === "deviceLow" ? Math.max(idleWidth, 230)
-                    : glance.kind === "clock" && glance.showBattery && glance.showTime && glance.showWeather ? Math.max(idleWidth, 200) + (glance.updates > 0 ? 44 : 0)
-                    : glance.kind === "clock" && glance.updates > 0 ? idleWidth + 44
+                    : glance.kind === "event" ? Math.max(idleWidth, px(glance.link ? 290 : 230))
+                    : glance.kind === "todo" ? Math.max(idleWidth, px(250))
+                    : glance.kind === "deviceLow" ? Math.max(idleWidth, px(230))
+                    : glance.kind === "batteryLow" ? Math.max(idleWidth, px(150))
+                    : glance.kind === "clock" && glance.showBattery && glance.showTime && glance.showWeather ? Math.max(idleWidth, px(200)) + (glance.updates > 0 ? px(44) : 0)
+                    : glance.kind === "clock" && glance.updates > 0 ? idleWidth + px(44)
                     : idleWidth) + indicatorWidth + historyChipWidth, h: barHeight, r: cornerRadius },
         compact: { w: compactPillWidth + indicatorWidth, h: barHeight, r: cornerRadius },
         // Music is wider for its previous / play-pause / next buttons.
@@ -620,11 +662,13 @@ Item {
         shown: island.mode === "idle" && island.idleMode !== "nothing"
 
         Row {
+            id: glanceRow
             objectName: "glanceRow"
+            height: island.chipHeight
             visible: island.idleMode === "glances" && island.glance.kind !== "none"
             anchors.centerIn: parent
-            anchors.horizontalCenterOffset: -(island.indicatorWidth + island.historyChipWidth) / 2 - (batteryRing.visible ? 10 : 0)
-            spacing: 7
+            anchors.horizontalCenterOffset: -(island.indicatorWidth + island.historyChipWidth) / 2 - (batteryRing.visible ? island.px(10) : 0)
+            spacing: island.px(7)
             readonly property string kind: island.glance.kind
             readonly property color tint: kind === "event" ? palette.accent : kind === "batteryLow" || kind === "deviceLow" ? "#ff6b6b" : palette.windowText
 
@@ -633,9 +677,9 @@ Item {
                 objectName: "glanceTodoCheck"
                 visible: parent.kind === "todo"
                 anchors.verticalCenter: parent.verticalCenter
-                width: 14
-                height: 14
-                radius: 7
+                width: island.chipHeight
+                height: island.chipHeight
+                radius: width / 2
                 color: todoCheckArea.containsMouse ? palette.accent : "transparent"
                 border.color: palette.accent
                 border.width: 1.5
@@ -644,7 +688,7 @@ Item {
                     visible: todoCheckArea.containsMouse
                     text: "✓"
                     color: "#ffffff"
-                    font.pixelSize: 9
+                    font.pixelSize: island.px(9)
                 }
                 MouseArea {
                     id: todoCheckArea
@@ -656,35 +700,32 @@ Item {
                 }
             }
             Kirigami.Icon {
+                roundToIconSize: false
                 visible: parent.kind !== "clock" && parent.kind !== "todo"
                 anchors.verticalCenter: parent.verticalCenter
-                width: 14
-                height: 14
+                width: island.chipHeight
+                height: island.chipHeight
                 source: parent.kind === "event" ? "view-calendar"
                       : parent.kind === "deviceLow" ? island.glance.icon
                       : "battery-010"
                 color: parent.tint
                 isMask: true
             }
-            Text {
+            PillText {
                 objectName: "glanceTitle"
                 visible: parent.kind !== "clock"
-                width: Math.min(implicitWidth, island.width - 110 - island.historyChipWidth)
-                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(implicitWidth, island.width - island.px(110) - island.historyChipWidth)
                 text: island.glance.title || ""
                 color: parent.kind === "batteryLow" || parent.kind === "deviceLow" ? "#ff8a8a" : palette.windowText
-                font.pixelSize: 12
                 font.weight: Font.DemiBold
                 font.features: { "tnum": 1 }
                 elide: Text.ElideRight
             }
-            Text {
+            PillText {
                 objectName: "glanceDetail"
                 visible: parent.kind !== "clock"
-                anchors.verticalCenter: parent.verticalCenter
                 text: island.glance.detail || ""
                 color: palette.placeholderText
-                font.pixelSize: 12
             }
 
             Rectangle {
@@ -692,15 +733,14 @@ Item {
                 visible: parent.kind === "event" && !!island.glance.link && island.glances.meetings !== false
                 anchors.verticalCenter: parent.verticalCenter
                 width: joinText.implicitWidth + 20
-                height: 20
-                radius: 10
+                height: island.chipHeight
+                radius: height / 2
                 color: joinArea.containsMouse ? Qt.lighter(palette.accent, 1.15) : palette.accent
-                Text {
+                PillText {
                     id: joinText
-                    anchors.centerIn: parent
+                    anchors.horizontalCenter: parent.horizontalCenter
                     text: "Join"
                     color: "#ffffff"
-                    font.pixelSize: 12
                     font.weight: Font.DemiBold
                 }
                 MouseArea {
@@ -714,25 +754,24 @@ Item {
 
             // KDE's current Activity.
             Kirigami.Icon {
+                roundToIconSize: false
                 objectName: "glanceActivityIcon"
                 visible: parent.kind === "clock" && island.glance.showActivity
                 anchors.verticalCenter: parent.verticalCenter
-                width: 14
-                height: 14
+                width: island.chipHeight
+                height: island.chipHeight
                 // Not a mask: people pick full-colour icons for their Activities too.
                 source: island.kdeActivity.icon || "activities"
                 fallback: "activities"
                 color: palette.windowText
             }
-            Text {
+            PillText {
                 objectName: "glanceActivity"
                 visible: parent.kind === "clock" && island.glance.showActivity
-                anchors.verticalCenter: parent.verticalCenter
                 width: island.activityNameWidth
                 text: island.kdeActivity.name || ""
                 textFormat: Text.PlainText
                 color: palette.windowText
-                font.pixelSize: 12
                 font.weight: Font.DemiBold
                 elide: Text.ElideRight
                 // Opens KDE's Activity switcher; covers the icon before the name too.
@@ -740,7 +779,7 @@ Item {
                     objectName: "glanceActivityArea"
                     anchors.fill: parent
                     anchors.margins: -8
-                    anchors.leftMargin: -25
+                    anchors.leftMargin: -island.px(27)
                     anchors.rightMargin: -5
                     cursorShape: Qt.PointingHandCursor
                     onClicked: island.activitySwitcherRequested()
@@ -751,7 +790,7 @@ Item {
                          && (island.glance.showDesktops || island.glance.showTime || island.glance.showWeather || island.glance.updates > 0)
                 anchors.verticalCenter: parent.verticalCenter
                 width: 1
-                height: 12
+                height: island.chipHeight
                 color: palette.dark
             }
 
@@ -771,20 +810,19 @@ Item {
                         readonly property var desktop: island.pagerDesktops[index] || ({ id: "", number: 0, current: false })
                         readonly property bool current: !!desktop.current
                         objectName: "desktopPill" + index
-                        width: L.pagerPillWidth(desktop.number)
-                        height: 16
-                        radius: 8
+                        width: L.pagerPillWidth(desktop.number, island.closedScale)
+                        height: island.chipHeight
+                        radius: height / 2
                         color: current ? palette.accent
                              : Qt.rgba(palette.windowText.r, palette.windowText.g, palette.windowText.b, desktopArea.containsMouse ? 0.42 : 0.28)
                         Behavior on color { ColorAnimation { duration: 150 } }
-                        Text {
+                        PillText {
                             objectName: "desktopNumber"
-                            anchors.centerIn: parent
+                            anchors.horizontalCenter: parent.horizontalCenter
                             text: desktopPill.desktop.number
                             // White on the accent like the Join button, unless the accent is too pale for it.
                             color: !desktopPill.current ? palette.windowText
                                  : L.contrastRatio("#ffffff", palette.accent) >= 3 ? "#ffffff" : "#111113"
-                            font.pixelSize: 11
                             font.weight: Font.DemiBold
                             font.features: { "tnum": 1 }
                         }
@@ -808,17 +846,15 @@ Item {
                          && (island.glance.showTime || island.glance.showWeather || island.glance.updates > 0)
                 anchors.verticalCenter: parent.verticalCenter
                 width: 1
-                height: 12
+                height: island.chipHeight
                 color: palette.dark
             }
 
-            Text {
+            PillText {
                 objectName: "glanceTime"
                 visible: parent.kind === "clock" && island.glance.showTime
-                anchors.verticalCenter: parent.verticalCenter
                 text: island.glance.time || ""
                 color: palette.windowText
-                font.pixelSize: 12
                 font.weight: Font.DemiBold
                 font.features: { "tnum": 1 }
             }
@@ -826,25 +862,24 @@ Item {
                 visible: parent.kind === "clock" && island.glance.showTime && island.glance.showWeather
                 anchors.verticalCenter: parent.verticalCenter
                 width: 1
-                height: 12
+                height: island.chipHeight
                 color: palette.dark
             }
             Kirigami.Icon {
+                roundToIconSize: false
                 visible: parent.kind === "clock" && island.glance.showWeather
                 anchors.verticalCenter: parent.verticalCenter
-                width: 14
-                height: 14
+                width: island.chipHeight
+                height: island.chipHeight
                 source: W.describe(island.weather ? island.weather.code : -1).icon
                 color: palette.windowText
                 isMask: true
             }
-            Text {
+            PillText {
                 objectName: "glanceWeather"
                 visible: parent.kind === "clock" && island.glance.showWeather
-                anchors.verticalCenter: parent.verticalCenter
                 text: island.weather ? island.weather.temperature + "°" : ""
                 color: palette.windowText
-                font.pixelSize: 12
                 font.weight: Font.DemiBold
                 font.features: { "tnum": 1 }
             }
@@ -852,14 +887,15 @@ Item {
                 visible: parent.kind === "clock" && island.glance.updates > 0 && (island.glance.showTime || island.glance.showWeather)
                 anchors.verticalCenter: parent.verticalCenter
                 width: 1
-                height: 12
+                height: island.chipHeight
                 color: palette.dark
             }
             Kirigami.Icon {
+                roundToIconSize: false
                 visible: parent.kind === "clock" && island.glance.updates > 0
                 anchors.verticalCenter: parent.verticalCenter
-                width: 14
-                height: 14
+                width: island.chipHeight
+                height: island.chipHeight
                 source: "update-none"
                 fallback: "view-refresh"
                 color: palette.windowText
@@ -869,13 +905,12 @@ Item {
                 visible: parent.kind === "clock" && island.glance.updates > 0
                 anchors.verticalCenter: parent.verticalCenter
                 width: updatesCount.implicitWidth
-                height: updatesCount.implicitHeight
-                Text {
+                height: island.chipHeight
+                PillText {
                     id: updatesCount
                     objectName: "glanceUpdates"
                     text: island.glance.updates || ""
                     color: palette.windowText
-                    font.pixelSize: 12
                     font.weight: Font.DemiBold
                     font.features: { "tnum": 1 }
                 }
@@ -884,7 +919,7 @@ Item {
                     objectName: "glanceUpdatesArea"
                     anchors.fill: parent
                     anchors.margins: -8
-                    anchors.leftMargin: -26
+                    anchors.leftMargin: -island.px(28)
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
                         island.requestedTab = "updates"
@@ -900,14 +935,14 @@ Item {
                              || island.glance.showWeather || island.glance.updates > 0)
                 anchors.verticalCenter: parent.verticalCenter
                 width: 1
-                height: 12
+                height: island.chipHeight
                 color: palette.dark
             }
             Row {
                 objectName: "glanceVolumes"
                 visible: parent.kind === "clock" && island.glance.showVolumes
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: L.VOLUME_GAP
+                spacing: Math.ceil(L.VOLUME_GAP * island.closedScale)
                 Repeater {
                     model: island.volumeOutputs
                     delegate: Item {
@@ -917,25 +952,24 @@ Item {
                         readonly property bool muted: !!modelData && modelData.muted
                         objectName: "glanceVolume" + index
                         anchors.verticalCenter: parent.verticalCenter
-                        width: L.VOLUME_WIDTH
-                        height: 18
+                        width: Math.ceil(L.VOLUME_WIDTH * island.closedScale)
+                        height: island.chipHeight
                         Kirigami.Icon {
+                            roundToIconSize: false
                             objectName: "volumeIcon"
                             anchors.verticalCenter: parent.verticalCenter
-                            width: 14
-                            height: 14
+                            width: island.chipHeight
+                            height: island.chipHeight
                             source: outputVolume.muted ? "audio-volume-muted" : outputVolume.modelData && outputVolume.modelData.iconName || "audio-speakers"
                             fallback: "audio-speakers"
                             color: outputVolume.muted ? "#ff8a8a" : palette.windowText
                             isMask: true
                         }
-                        Text {
+                        PillText {
                             objectName: "volumeText"
-                            x: 18
-                            anchors.verticalCenter: parent.verticalCenter
+                            x: island.px(20)
                             text: outputVolume.modelData ? Math.round(outputVolume.modelData.volume / 65536 * 100) + "%" : ""
                             color: outputVolume.muted ? palette.placeholderText : palette.windowText
-                            font.pixelSize: 12
                             font.weight: Font.DemiBold
                             font.features: { "tnum": 1 }
                         }
@@ -957,9 +991,11 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             anchors.right: parent.right
             anchors.rightMargin: 12 + island.indicatorWidth
-            width: 14
-            height: 14
+            width: island.chipHeight
+            height: island.chipHeight
             preferredRendererType: Shape.CurveRenderer
+            readonly property real mid: width / 2
+            readonly property real ringRadius: width * 5.5 / 14
             readonly property string tip: L.batteryTooltip(island.battery, island.batteryState, island.batteryMinutes, island.batteries)
             // island.charging only means plugged in; a battery held at a charge limit isn't charging.
             readonly property bool filling: island.charging && island.batteryState === "Charging" && island.battery < 100
@@ -976,20 +1012,20 @@ Item {
             ShapePath {
                 fillColor: "transparent"
                 strokeColor: palette.dark
-                strokeWidth: 2.2
-                PathAngleArc { centerX: 7; centerY: 7; radiusX: 5.5; radiusY: 5.5; startAngle: 0; sweepAngle: 360 }
+                strokeWidth: batteryRing.width * 2.2 / 14
+                PathAngleArc { centerX: batteryRing.mid; centerY: batteryRing.mid; radiusX: batteryRing.ringRadius; radiusY: batteryRing.ringRadius; startAngle: 0; sweepAngle: 360 }
             }
             ShapePath {
                 objectName: "batteryLevel"
                 fillColor: "transparent"
                 strokeColor: batteryRing.filling ? Qt.rgba(1 - batteryRing.accent.r, 1 - batteryRing.accent.g, 1 - batteryRing.accent.b, 1)
                                                  : batteryRing.accent
-                strokeWidth: 2.2
+                strokeWidth: batteryRing.width * 2.2 / 14
                 capStyle: ShapePath.RoundCap
                 // Counterclockwise from the top, so it drains clockwise: at 75% the gap is from 12 to 3 o'clock.
                 PathAngleArc {
                     objectName: "batteryArc"
-                    centerX: 7; centerY: 7; radiusX: 5.5; radiusY: 5.5
+                    centerX: batteryRing.mid; centerY: batteryRing.mid; radiusX: batteryRing.ringRadius; radiusY: batteryRing.ringRadius
                     startAngle: -90
                     sweepAngle: -360 * Math.max(0, Math.min(100, island.battery)) / 100
                     Behavior on sweepAngle { NumberAnimation { duration: 400; easing.type: Easing.OutCubic } }
@@ -1006,8 +1042,8 @@ Item {
             anchors.right: batteryRing.visible ? batteryRing.left : parent.right
             anchors.rightMargin: batteryRing.visible ? 8 : 12 + island.indicatorWidth
             width: historyRow.implicitWidth + 12
-            height: 18
-            radius: 9
+            height: island.chipHeight
+            radius: height / 2
             color: historyArea.containsMouse ? "#4a3815" : "#33270f"
             // Opens the Notifications tab.
             MouseArea {
@@ -1024,22 +1060,22 @@ Item {
             }
             Row {
                 id: historyRow
+                height: island.chipHeight
                 anchors.centerIn: parent
                 spacing: 4
                 Kirigami.Icon {
+                    roundToIconSize: false
                     anchors.verticalCenter: parent.verticalCenter
-                    width: 11
-                    height: 11
+                    width: island.fit(11)
+                    height: island.fit(11)
                     source: "notifications"
                     color: "#ffb340"
                     isMask: true
                 }
-                Text {
+                PillText {
                     objectName: "historyChipText"
-                    anchors.verticalCenter: parent.verticalCenter
                     text: island.newNotifications
                     color: "#ffb340"
-                    font.pixelSize: 11
                     font.weight: Font.DemiBold
                     font.features: { "tnum": 1 }
                 }
@@ -1082,13 +1118,14 @@ Item {
     // Jobs never use a circle, so they can't be mistaken for the idle battery ring.
     component JobTile: Rectangle {
         width: 18
-        height: 18
-        radius: 6
+        height: width
+        radius: width / 3
         color: island.jobTile
         Kirigami.Icon {
+            roundToIconSize: false
             anchors.centerIn: parent
-            width: 12
-            height: 12
+            width: parent.width * 2 / 3
+            height: width
             source: "download-symbolic"
             color: island.jobInk
             isMask: true
@@ -1101,27 +1138,27 @@ Item {
         visible: island.jobs.count > 0 && island.mode === "compact"
         anchors.verticalCenter: parent.verticalCenter
         width: chipRow.implicitWidth + 12
-        height: 18
-        radius: 9
+        height: island.chipHeight
+        radius: height / 2
         color: island.jobTile
         Row {
             id: chipRow
+            height: island.chipHeight
             anchors.centerIn: parent
             spacing: 4
             Kirigami.Icon {
+                roundToIconSize: false
                 anchors.verticalCenter: parent.verticalCenter
-                width: 10
-                height: 10
+                width: island.fit(10)
+                height: island.fit(10)
                 source: "download-symbolic"
                 color: island.jobInk
                 isMask: true
             }
-            Text {
+            PillText {
                 objectName: "jobChipText"
-                anchors.verticalCenter: parent.verticalCenter
                 text: (island.jobs.count > 1 ? island.jobs.count + " · " : "") + island.jobs.percent + "%"
                 color: island.jobInk
-                font.pixelSize: 11
                 font.weight: Font.DemiBold
                 font.features: { "tnum": 1 }
             }
@@ -1134,7 +1171,7 @@ Item {
 
         CoverArt {
             id: art
-            readonly property int side: island.mode === "peek" ? 34 : 18
+            readonly property int side: island.mode === "peek" ? 34 : island.chipHeight
             width: side
             height: side
             radius: Math.round(side * 0.36)
@@ -1147,6 +1184,8 @@ Item {
         Bars {
             id: musicBars
             objectName: "bars"
+            height: island.chipHeight
+            grow: height / 14
             visible: island.mode === "compact"
             running: island.playing
             level: island.audioLevel
@@ -1168,7 +1207,7 @@ Item {
             anchors.right: musicBars.left
             anchors.rightMargin: 8
             anchors.verticalCenter: art.verticalCenter
-            height: compactTitleText.implicitHeight
+            height: island.chipHeight
             clip: true
 
             readonly property bool lyric: island.showsLyricLine && island.pillLyric !== ""
@@ -1176,7 +1215,7 @@ Item {
             readonly property int gap: 40
             // The room the words will have once the pill has settled: while it grows for a lyric
             // line this is already the end width, so a line that fits never starts scrolling.
-            readonly property real room: lyric ? Math.max(0, island.compactPillWidth - 70) : width
+            readonly property real room: lyric ? Math.max(0, island.compactPillWidth - island.compactEnds) : width
             readonly property bool scrolls: compactTitleText.implicitWidth > room
             readonly property real distance: compactTitleText.implicitWidth + gap
             // 0 at the start of a pass; the marquee moves it left while a line scrolls.
@@ -1197,25 +1236,25 @@ Item {
 
             Row {
                 id: marquee
+                height: island.chipHeight
                 // A lyric line sits in the middle of the gap between the cover and the bars.
                 x: compactTitle.scrolls ? compactTitle.scrollX
                    : compactTitle.lyric ? (compactTitle.width - compactTitleText.implicitWidth) / 2
                    : 0
                 spacing: compactTitle.gap
-                Text {
+                PillText {
                     id: compactTitleText
                     objectName: "compactTitleText"
                     text: compactTitle.title
                     color: palette.windowText
-                    font.pixelSize: 12
                     font.weight: Font.DemiBold
                 }
                 // A second copy follows the first, so the loop has no jump.
-                Text {
+                PillText {
                     visible: compactTitle.scrolls
                     text: compactTitle.title
                     color: palette.windowText
-                    font: compactTitleText.font
+                    font.weight: Font.DemiBold
                 }
             }
 
@@ -1327,8 +1366,9 @@ Item {
         shown: island.showTimer
 
         Kirigami.Icon {
+            roundToIconSize: false
             id: timerIcon
-            readonly property int side: island.mode === "peek" ? 24 : 16
+            readonly property int side: island.mode === "peek" ? 24 : island.chipHeight
             x: island.mode === "peek" ? 16 : 10
             anchors.verticalCenter: parent.verticalCenter
             width: side
@@ -1338,16 +1378,14 @@ Item {
             isMask: true
         }
 
-        Text {
+        PillText {
             id: timerCountdown
             objectName: "timerText"
             visible: island.mode === "compact"
             anchors.right: parent.right
             anchors.rightMargin: 12 + island.indicatorWidth
-            anchors.verticalCenter: parent.verticalCenter
             text: island.timerText
             color: island.timerTint
-            font.pixelSize: 13
             font.weight: Font.DemiBold
             font.features: { "tnum": 1 }
         }
@@ -1393,34 +1431,31 @@ Item {
 
         JobTile {
             id: jobsTile
+            width: island.chipHeight
             visible: island.mode === "compact"
             x: 8
             anchors.verticalCenter: parent.verticalCenter
         }
-        Text {
+        PillText {
             objectName: "jobsTitle"
             visible: island.mode === "compact"
             anchors.left: jobsTile.right
             anchors.leftMargin: 8
             anchors.right: jobsPercent.left
             anchors.rightMargin: 8
-            anchors.verticalCenter: parent.verticalCenter
             text: island.jobs.count === 1 ? L.jobName(island.jobs.shown[0]) : island.jobs.count + " jobs"
             color: palette.windowText
-            font.pixelSize: 12
             font.weight: Font.DemiBold
             elide: Text.ElideRight
         }
-        Text {
+        PillText {
             id: jobsPercent
             objectName: "jobsPercent"
             visible: island.mode === "compact"
             anchors.right: parent.right
             anchors.rightMargin: 12 + island.indicatorWidth
-            anchors.verticalCenter: parent.verticalCenter
             text: island.jobs.percent + "%"
             color: palette.placeholderText
-            font.pixelSize: 12
             font.features: { "tnum": 1 }
         }
         // Combined progress along the bottom edge.
@@ -1527,16 +1562,16 @@ Item {
         visible: island.activities.length > 1 && island.mode === "compact"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: 3
+        anchors.bottomMargin: 1
         spacing: 4
         Repeater {
             model: island.activities.length
             delegate: Rectangle {
                 id: dot
                 required property int index
-                width: 4
-                height: 4
-                radius: 2
+                width: 5
+                height: 2
+                radius: 1
                 color: dot.index === island.current % island.activities.length ? palette.windowText : palette.mid
             }
         }
@@ -1573,22 +1608,22 @@ Item {
 
         Row {
             visible: island.shelf.length > 0
+            height: island.chipHeight
             anchors.verticalCenter: parent.verticalCenter
             spacing: 3
             Kirigami.Icon {
+                roundToIconSize: false
                 anchors.verticalCenter: parent.verticalCenter
-                width: 12
-                height: 12
+                width: island.chipHeight
+                height: width
                 source: "folder-download-symbolic"
                 color: palette.placeholderText
                 isMask: true
             }
-            Text {
+            PillText {
                 objectName: "shelfCount"
-                anchors.verticalCenter: parent.verticalCenter
                 text: island.shelf.length
                 color: palette.placeholderText
-                font.pixelSize: 11
                 font.features: { "tnum": 1 }
             }
         }
@@ -1596,18 +1631,18 @@ Item {
             objectName: "micDot"
             visible: island.micApps.length > 0
             anchors.verticalCenter: parent.verticalCenter
-            width: 7
-            height: 7
-            radius: 3.5
+            width: island.fit(7)
+            height: width
+            radius: width / 2
             color: "#ff9f0a"
         }
         Rectangle {
             objectName: "cameraDot"
             visible: island.cameraApps.length > 0
             anchors.verticalCenter: parent.verticalCenter
-            width: 7
-            height: 7
-            radius: 3.5
+            width: island.fit(7)
+            height: width
+            radius: width / 2
             color: "#30d158"
         }
     }
