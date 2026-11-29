@@ -635,6 +635,57 @@ Item {
             island.batteryState = "Discharging"
             island.batteryMinutes = 125
             compare(ring.tip, "82% · 2 h 5 min left")
+            island.batteries = [{ percent: 100, state: "Full", minutes: -1 }, { percent: 77, state: "Discharging", minutes: 80 }]
+            compare(ring.tip, "Total: 82% · 2 h 5 min left\nBattery 1: 100% · Fully charged\nBattery 2: 77% · 1 h 20 min left")
+        }
+
+        function test_battery_ring_colour_data() {
+            return [
+                { tag: "on battery", battery: 60, plugged: false, state: "Discharging", inverted: false },
+                { tag: "charging", battery: 60, plugged: true, state: "Charging", inverted: true },
+                { tag: "charging at 99%", battery: 99, plugged: true, state: "Charging", inverted: true },
+                { tag: "charging at 100%", battery: 100, plugged: true, state: "Charging", inverted: false },
+                { tag: "full", battery: 100, plugged: true, state: "Full", inverted: false },
+                { tag: "held at a charge limit", battery: 80, plugged: true, state: "Not charging", inverted: false },
+                { tag: "just unplugged", battery: 60, plugged: false, state: "Charging", inverted: false }
+            ]
+        }
+
+        function test_battery_ring_colour(data) {
+            const { island } = make(null)
+            island.battery = data.battery
+            island.charging = data.plugged
+            island.batteryState = data.state
+            island.refreshGlance()
+            const level = findChild(findChild(island, "batteryRing"), "batteryLevel")
+            verify(level)
+            for (const [accent, inverse] of [["#aa0000", "#55ffff"], ["#0a84ff", "#f57b00"]]) {
+                island.palette.accent = accent
+                tryVerify(() => Qt.colorEqual(level.strokeColor, data.inverted ? inverse : accent), 1000, accent + " gave " + level.strokeColor)
+            }
+        }
+
+        function test_battery_ring_drains_clockwise() {
+            const { island } = make(null)
+            island.battery = 75
+            island.refreshGlance()
+            const ring = findChild(island, "batteryRing")
+            tryCompare(ring, "visible", true)
+            tryCompare(island, "width", island.size.w)
+            const level = findChild(ring, "batteryLevel")
+            const arc = level.pathElements[0]
+            compare(arc.objectName, "batteryArc")
+            compare(arc.startAngle, -90)
+            tryCompare(arc, "sweepAngle", -270)
+            // The gap is from 12 to 3 o'clock; the other three quarters are filled.
+            island.palette.accent = "#0a84ff"
+            waitForRendering(island)
+            const at = (dx, dy) => {
+                const p = ring.mapToItem(island, 7 + dx * 3.9, 7 + dy * 3.9)
+                return grabImage(island).pixel(Math.floor(p.x), Math.floor(p.y))
+            }
+            const blue = c => c.b > 0.5 && c.b > c.r + 0.3
+            tryVerify(() => blue(at(1, 1)) && blue(at(-1, 1)) && blue(at(-1, -1)) && !blue(at(1, -1)))
         }
 
         function test_history_chip_hidden_outside_glances() {

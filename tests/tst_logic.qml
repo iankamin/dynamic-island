@@ -857,6 +857,19 @@ TestCase {
         compare(merged.map(e => e.title), ["Karva Chauth", "Standup", "Diwali"])
     }
 
+    function test_island_update_text() {
+        const t = (state, changes, blocked) => L.islandUpdateText(true, state, changes || [], blocked || "", "abc1234")
+        verify(L.islandUpdateText(false, "", [], "", "").includes("source folder"))
+        compare(t(""), "Installed version: abc1234")
+        compare(t("checking"), "")
+        compare(t("current"), "Up to date (abc1234)")
+        verify(t("failed").startsWith("Couldn't"))
+        verify(t("updating").includes("terminal"))
+        compare(t("available", ["One"]), "1 new change:\n• One")
+        compare(t("available", ["1", "2", "3", "4", "5", "6", "7"]), "7 new changes:\n• 1\n• 2\n• 3\n• 4\n• 5\nand 2 more")
+        verify(t("available", ["One"], "changes").endsWith("commit or stash the changes in the source folder, then check again."))
+    }
+
     function test_battery_tooltip() {
         compare(L.batteryTooltip(82, "Charging", 80), "82% · Charging · 1 h 20 min until full")
         compare(L.batteryTooltip(82, "Charging", -1), "82% · Charging")
@@ -867,6 +880,20 @@ TestCase {
         compare(L.batteryTooltip(100, "Full", -1), "100% · Fully charged")
         compare(L.batteryTooltip(100, "Not charging", -1), "100% · Fully charged")
         compare(L.batteryTooltip(80, "Not charging", -1), "80% · Plugged in, not charging")
+        // A single battery needs no list.
+        compare(L.batteryTooltip(45, "Discharging", 40, [{ percent: 45, state: "Discharging", minutes: 40 }]), "45% · 40 min left")
+    }
+
+    function test_battery_tooltip_lists_each_battery() {
+        const b = (percent, state, minutes) => ({ percent: percent, state: state, minutes: minutes })
+        compare(L.batteryTooltip(84, "Discharging", 325, [b(100, "Full", -1), b(77, "Discharging", 218)]),
+                "Total: 84% · 5 h 25 min left\nBattery 1: 100% · Fully charged\nBattery 2: 77% · 3 h 38 min left")
+        compare(L.batteryTooltip(50, "Charging", 120, [b(50, "Not charging", -1), b(50, "Charging", 80)]),
+                "Total: 50% · Charging · 2 h until full\nBattery 1: 50% · Waiting to charge\nBattery 2: 50% · Charging · 1 h 20 min until full")
+        compare(L.batteryTooltip(30, "Discharging", 60, [b(5, "Unknown", -1), b(40, "Discharging", 55)]),
+                "Total: 30% · 1 h left\nBattery 1: 5% · Not in use\nBattery 2: 40% · 55 min left")
+        compare(L.batteryTooltip(87, "Not charging", -1, [b(100, "Full", -1), b(80, "Not charging", -1)]),
+                "Total: 87% · Plugged in, not charging\nBattery 1: 100% · Fully charged\nBattery 2: 80% · Plugged in, not charging")
     }
 
     function test_pill_menu() {

@@ -56,6 +56,7 @@ Window {
         prefs: prefs
         calendar: calendarSource
         appConfig: AppConfig
+        updater: islandUpdater
         blur: blurSettings
         plasmaClipboard: plasmaClipboard
         onTourRequested: {
@@ -202,6 +203,10 @@ Window {
     Connections {
         target: cameraWatcher
         function onAppsChanged() { root.lastCamera = root.privacyAlerts(cameraWatcher.apps, root.lastCamera, "camera") }
+    }
+
+    IslandUpdater {
+        id: islandUpdater
     }
 
     UpdatesWatcher {
@@ -447,6 +452,7 @@ Window {
         charging: SystemStatus.charging
         batteryState: SystemStatus.batteryState
         batteryMinutes: SystemStatus.batteryMinutes
+        batteries: SystemStatus.batteries
         idleMode: prefs.idle.mode
         glances: ({ events: prefs.idle.events, battery: prefs.idle.battery, time: prefs.idle.time, weather: prefs.idle.weather, updates: prefs.idle.updates, todo: prefs.idle.todo, meetings: prefs.show.meetings,
                     activity: prefs.idle.activity, desktops: prefs.idle.desktops, volumes: prefs.idle.volumes })

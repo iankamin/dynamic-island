@@ -18,7 +18,7 @@ https://github.com/user-attachments/assets/41d47ead-64d6-4dfa-99cd-7c2cd56dae01
 ### Closed pill
 
 - Cover art and a small level meter that follows the sound while music plays, or the countdown while a timer runs. With both, it switches between them, and a touchpad swipe switches by hand. The song title in the middle gives way to the line being sung when LRCLIB has timed lyrics for it: the words sit centred and the notch grows to fit the line, scrolling only when it would outgrow the screen (Settings → Behaviour).
-- Point at the battery ring for the charge, whether it's charging, and the time until full or empty.
+- Point at the battery ring for the charge, whether it's charging, and the time until full or empty. On a laptop with more than one battery, the ring shows the charge of all of them together, and pointing at it lists the total and each battery.
 - When nothing is going on, it shows a glance (an event starting soon, low battery on the laptop or a Bluetooth device, your next To-Do task with a circle to tick it off, the time, the weather, how many system updates are waiting, off by default; click the count to see the packages and update them in a terminal; the time also comes with your current Activity (click it for KDE's Activity switcher) and a pager: a grey pill per virtual desktop, the current one in the accent colour, click one to switch to it) or an animation: aurora, wave, fireflies, a pixel cat, or your own GIF or WebP.
 - While a download, copy or extraction runs, it takes a turn too: the file name or "3 jobs", the combined percent and a thin line filling along the bottom. Point at it to see each job and its time left. On the music and timer turns, a small blue chip shows jobs are running.
 - Scroll up or down on it to change the volume (Settings → Behaviour can turn that off while it's idle), or the minutes left while the timer shows. Middle-click plays or pauses.
@@ -83,6 +83,8 @@ cmake --install build
 ```
 
 Start at login is a switch in Settings → General.
+
+To update, use Settings → General → Check for updates. It asks the `main` branch of the repository you cloned (`origin`) for new commits, and only when you press it. If there are any, Update now opens Konsole to download, build and install them, then restarts the island. It needs the folder you built in, on `main` and without uncommitted changes. If the download or build fails, the installed version stays as it is.
 
 Run the tests with:
 

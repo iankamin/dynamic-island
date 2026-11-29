@@ -195,6 +195,7 @@ Item {
     // For the battery ring's tooltip.
     property string batteryState: ""
     property int batteryMinutes: -1
+    property var batteries: []
     // "glances", "animation" or "nothing".
     property string idleMode: "glances"
     property var glances: ({ events: true, battery: true, time: true, weather: true, updates: false, todo: true })
@@ -950,7 +951,7 @@ Item {
             }
         }
 
-        // Battery level as a ring at the right end; green while plugged in.
+        // Battery level as a ring at the right end, in the accent colour; inverted while charging, until 100%.
         Shape {
             id: batteryRing
             objectName: "batteryRing"
@@ -961,7 +962,10 @@ Item {
             width: 14
             height: 14
             preferredRendererType: Shape.CurveRenderer
-            readonly property string tip: L.batteryTooltip(island.battery, island.batteryState, island.batteryMinutes)
+            readonly property string tip: L.batteryTooltip(island.battery, island.batteryState, island.batteryMinutes, island.batteries)
+            // island.charging only means plugged in; a battery held at a charge limit isn't charging.
+            readonly property bool filling: island.charging && island.batteryState === "Charging" && island.battery < 100
+            readonly property color accent: island.palette.accent
             // Point at the ring for the battery's details.
             HoverHandler {
                 id: batteryHover
@@ -978,14 +982,18 @@ Item {
                 PathAngleArc { centerX: 7; centerY: 7; radiusX: 5.5; radiusY: 5.5; startAngle: 0; sweepAngle: 360 }
             }
             ShapePath {
+                objectName: "batteryLevel"
                 fillColor: "transparent"
-                strokeColor: island.charging ? "#30d158" : palette.windowText
+                strokeColor: batteryRing.filling ? Qt.rgba(1 - batteryRing.accent.r, 1 - batteryRing.accent.g, 1 - batteryRing.accent.b, 1)
+                                                 : batteryRing.accent
                 strokeWidth: 2.2
                 capStyle: ShapePath.RoundCap
+                // Counterclockwise from the top, so it drains clockwise: at 75% the gap is from 12 to 3 o'clock.
                 PathAngleArc {
+                    objectName: "batteryArc"
                     centerX: 7; centerY: 7; radiusX: 5.5; radiusY: 5.5
                     startAngle: -90
-                    sweepAngle: 360 * Math.max(0, Math.min(100, island.battery)) / 100
+                    sweepAngle: -360 * Math.max(0, Math.min(100, island.battery)) / 100
                     Behavior on sweepAngle { NumberAnimation { duration: 400; easing.type: Easing.OutCubic } }
                 }
             }

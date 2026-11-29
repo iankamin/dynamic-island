@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QObject>
 #include <QStringList>
+#include <QVariantList>
 #include <functional>
 #include <optional>
 #include <qqmlintegration.h>
@@ -14,12 +15,15 @@ class SystemStatus : public QObject
     QML_ELEMENT
     QML_SINGLETON
 
+    // Percent of all the laptop's batteries together, weighed by how much each one holds; -1 without any.
     Q_PROPERTY(int battery MEMBER m_battery NOTIFY changed)
     Q_PROPERTY(bool charging MEMBER m_charging NOTIFY changed)
-    // The battery's own status ("Charging", "Discharging", "Full", "Not charging"), and the
-    // minutes until full or empty at the current draw; -1 when it can't be told.
+    // The batteries' status together ("Charging", "Discharging", "Full", "Not charging"), and the
+    // minutes until all are full or empty at the current draw; -1 when it can't be told.
     Q_PROPERTY(QString batteryState MEMBER m_batteryState NOTIFY changed)
     Q_PROPERTY(int batteryMinutes MEMBER m_batteryMinutes NOTIFY changed)
+    // Each battery on its own, in order: {percent, state, minutes}.
+    Q_PROPERTY(QVariantList batteries MEMBER m_batteries NOTIFY changed)
     Q_PROPERTY(int volume MEMBER m_volume NOTIFY changed)
     Q_PROPERTY(bool muted MEMBER m_muted NOTIFY changed)
     Q_PROPERTY(bool wifi MEMBER m_wifi NOTIFY changed)
@@ -31,6 +35,21 @@ class SystemStatus : public QObject
     Q_PROPERTY(bool userIdle MEMBER m_userIdle NOTIFY changed)
 
 public:
+    // One battery's sysfs readings. now and full are µWh and rate is µW; a battery that only
+    // reports charge is converted with its voltage, so batteries can be added up.
+    struct Battery {
+        int percent = 0;
+        QString status;
+        qint64 now = 0;
+        qint64 full = 0;
+        qint64 rate = 0;
+    };
+    struct BatteryTotal {
+        int percent = -1;
+        QString status;
+        int minutes = -1;
+    };
+
     explicit SystemStatus(QObject *parent = nullptr);
     ~SystemStatus() override;
 
@@ -41,6 +60,12 @@ public:
     // Minutes to full (charging) or to empty (discharging) from sysfs readings: energy in µWh and
     // power in µW, or charge in µAh and current in µA. -1 when idle, full or unknown.
     static int minutesLeft(const QString &status, qint64 now, qint64 full, qint64 rate);
+    // The batteries that power the computer, by name. Leaves out those of mice and other devices
+    // (scope "Device") and empty bays.
+    static QList<Battery> readBatteries(const QString &powerSupplyDir);
+    // All batteries as one. Laptops with two often use or charge one at a time, so the time
+    // counts the energy in every battery against the draw of those in use.
+    static BatteryTotal combine(const QList<Battery> &batteries);
     // Plugged in: any charger (Mains or USB power supply) online. supplies: {type, online} for
     // each power supply. Without any charger listed, the battery's status decides.
     static bool pluggedIn(const QList<std::pair<QString, bool>> &supplies, const QString &batteryStatus);
@@ -94,6 +119,7 @@ private:
     bool m_charging = false;
     QString m_batteryState;
     int m_batteryMinutes = -1;
+    QVariantList m_batteries;
     int m_volume = 0;
     bool m_muted = false;
     bool m_wifi = false;

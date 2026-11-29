@@ -15,11 +15,12 @@
 #include <QStandardPaths>
 #include <QTimer>
 #include <KIdleTime>
+#include <tuple>
 
 namespace
 {
 const QString kSink = QStringLiteral("@DEFAULT_AUDIO_SINK@");
-const QString kBattery = QStringLiteral("/sys/class/power_supply/BAT0/");
+const QString kPowerSupplies = QStringLiteral("/sys/class/power_supply");
 // PolicyAgent inhibition type for screen dimming/locking.
 constexpr uint kChangeScreenSettings = 4;
 
@@ -195,30 +196,113 @@ bool SystemStatus::pluggedIn(const QList<std::pair<QString, bool>> &supplies, co
     return anyCharger ? false : batteryStatus.trimmed() != QLatin1String("Discharging");
 }
 
+QList<SystemStatus::Battery> SystemStatus::readBatteries(const QString &powerSupplyDir)
+{
+    QList<Battery> batteries;
+    const QDir dir(powerSupplyDir);
+    for (const QString &name : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+        const QString path = dir.filePath(name) + QLatin1Char('/');
+        auto text = [&path](const char *file) { return readFile(path + QLatin1String(file)).trimmed(); };
+        auto num = [&text](const char *file) { return text(file).toLongLong(); };
+        if (text("type") != QLatin1String("Battery") || text("scope") == QLatin1String("Device") || text("present") == QLatin1String("0")
+            || text("capacity").isEmpty())
+            continue;
+        Battery b;
+        b.percent = text("capacity").toInt();
+        b.status = text("status");
+        // Energy (µWh, µW) on most laptops; charge (µAh, µA) on some.
+        if (QFile::exists(path + QStringLiteral("energy_now"))) {
+            b.now = num("energy_now");
+            b.full = num("energy_full");
+            b.rate = qAbs(num("power_now"));
+        } else {
+            // The design voltage stays put; the present one moves with the charge and load.
+            const qint64 design = num("voltage_min_design");
+            const double volts = double(design > 0 ? design : num("voltage_now")) / 1e6;
+            // Without a voltage, the readings still work for a battery on its own.
+            const double scale = volts > 0 ? volts : 1;
+            b.now = qRound64(double(num("charge_now")) * scale);
+            b.full = qRound64(double(num("charge_full")) * scale);
+            b.rate = qRound64(double(qAbs(num("current_now"))) * scale);
+        }
+        batteries.append(b);
+    }
+    return batteries;
+}
+
+SystemStatus::BatteryTotal SystemStatus::combine(const QList<Battery> &batteries)
+{
+    if (batteries.isEmpty())
+        return {};
+    // A single battery keeps the percentage and status it reports itself.
+    if (batteries.size() == 1) {
+        const Battery &b = batteries.first();
+        return {b.percent, b.status, minutesLeft(b.status, b.now, b.full, b.rate)};
+    }
+
+    qint64 now = 0;
+    qint64 full = 0;
+    int percents = 0;
+    bool sized = true;
+    bool allFull = true;
+    QString status;
+    for (const Battery &b : batteries) {
+        now += b.now;
+        full += b.full;
+        percents += b.percent;
+        sized = sized && b.full > 0;
+        if (b.status != QLatin1String("Full")) {
+            allFull = false;
+            // Charging or discharging says more than a battery that's waiting its turn.
+            if (status.isEmpty() || b.status == QLatin1String("Charging")
+                || (b.status == QLatin1String("Discharging") && status != QLatin1String("Charging")))
+                status = b.status;
+        }
+    }
+    if (allFull)
+        status = QStringLiteral("Full");
+
+    qint64 rate = 0;
+    for (const Battery &b : batteries) {
+        if (b.status == status)
+            rate += b.rate;
+    }
+    // Without every battery's size they can't be weighed, so the plain average has to do.
+    const int percent = sized ? qBound(0, qRound(100.0 * double(now) / double(full)), 100) : qRound(double(percents) / double(batteries.size()));
+    return {percent, status, sized ? minutesLeft(status, now, full, rate) : -1};
+}
+
 void SystemStatus::readBattery()
 {
     // DYNAMIC_ISLAND_BATTERY=12 pretends the battery is at 12% and unplugged, to preview the low-battery glance.
     const QString fake = qEnvironmentVariable("DYNAMIC_ISLAND_BATTERY");
-    const auto [capacity, charging] = !fake.isEmpty() ? parseBattery(fake, QStringLiteral("Discharging"))
-                                                      : parseBattery(readFile(kBattery + QStringLiteral("capacity")), readFile(kBattery + QStringLiteral("status")));
-    // No battery (a desktop): -1 keeps it out of the pill instead of reading as 0%.
-    m_battery = fake.isEmpty() && !QFile::exists(kBattery + QStringLiteral("capacity")) ? -1 : capacity;
-    m_charging = charging;
-    if (fake.isEmpty()) {
-        // The charger's own flag flips the moment it's plugged or pulled; the battery's status lags.
-        QList<std::pair<QString, bool>> supplies;
-        const QDir dir(QStringLiteral("/sys/class/power_supply"));
-        for (const QString &name : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot))
-            supplies.append({readFile(dir.filePath(name) + QStringLiteral("/type")).trimmed(), readFile(dir.filePath(name) + QStringLiteral("/online")).trimmed() == QLatin1String("1")});
-        m_charging = pluggedIn(supplies, readFile(kBattery + QStringLiteral("status")));
+    m_batteries.clear();
+    if (!fake.isEmpty()) {
+        m_batteryState = QStringLiteral("Discharging");
+        std::tie(m_battery, m_charging) = parseBattery(fake, m_batteryState);
+        m_batteryMinutes = -1;
+        Q_EMIT changed();
+        return;
     }
-    m_batteryState = fake.isEmpty() ? readFile(kBattery + QStringLiteral("status")).trimmed() : QStringLiteral("Discharging");
-    // Energy (µWh, µW) on most laptops; charge (µAh, µA) on some.
-    const bool energy = QFile::exists(kBattery + QStringLiteral("energy_now"));
-    auto num = [](const QString &path) { return readFile(path).trimmed().toLongLong(); };
-    m_batteryMinutes = !fake.isEmpty() ? -1
-        : energy ? minutesLeft(m_batteryState, num(kBattery + QStringLiteral("energy_now")), num(kBattery + QStringLiteral("energy_full")), num(kBattery + QStringLiteral("power_now")))
-                 : minutesLeft(m_batteryState, num(kBattery + QStringLiteral("charge_now")), num(kBattery + QStringLiteral("charge_full")), num(kBattery + QStringLiteral("current_now")));
+
+    const QList<Battery> batteries = readBatteries(kPowerSupplies);
+    for (const Battery &b : batteries) {
+        m_batteries.append(QVariantMap{{QStringLiteral("percent"), b.percent},
+                                       {QStringLiteral("state"), b.status},
+                                       {QStringLiteral("minutes"), minutesLeft(b.status, b.now, b.full, b.rate)}});
+    }
+    // No battery (a desktop): -1 keeps it out of the pill instead of reading as 0%.
+    const BatteryTotal total = combine(batteries);
+    m_battery = total.percent;
+    m_batteryState = total.status;
+    m_batteryMinutes = total.minutes;
+
+    // The charger's own flag flips the moment it's plugged or pulled; the battery's status lags.
+    QList<std::pair<QString, bool>> supplies;
+    const QDir dir(kPowerSupplies);
+    for (const QString &name : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+        supplies.append({readFile(dir.filePath(name) + QStringLiteral("/type")).trimmed(), readFile(dir.filePath(name) + QStringLiteral("/online")).trimmed() == QLatin1String("1")});
+    m_charging = pluggedIn(supplies, m_batteryState);
     Q_EMIT changed();
 }
 

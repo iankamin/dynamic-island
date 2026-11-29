@@ -14,6 +14,8 @@ QQC.ApplicationWindow {
     property var calendar: null
     // The AppConfig singleton; passed in so the window also loads without the C++ module (tests).
     property var appConfig: null
+    // IslandUpdater, to update the island itself. Passed in, like appConfig.
+    property var updater: null
     // BlurSettings: KWin's blur strength. Passed in, like appConfig, so tests load without it.
     property var blur: null
     // PlasmaClipboard, to say when Plasma's clipboard history isn't there. Passed in, like appConfig.
@@ -1094,6 +1096,27 @@ QQC.ApplicationWindow {
                         enabled: win.appConfig !== null
                         checked: win.appConfig ? win.appConfig.autostart : false
                         onToggled: if (win.appConfig) win.appConfig.autostart = checked
+                    }
+                    QQC.Button {
+                        id: islandUpdate
+                        objectName: "islandUpdate"
+                        readonly property string step: win.updater ? win.updater.state : ""
+                        readonly property bool ready: step === "available" && win.updater.blocked === ""
+                        Kirigami.FormData.label: "Dynamic Island updates:"
+                        enabled: win.updater !== null && win.updater.supported && step !== "checking"
+                        text: step === "checking" ? "Checking…" : ready ? "Update now" : "Check for updates"
+                        icon.name: ready ? "system-software-update" : "view-refresh"
+                        onClicked: ready ? win.updater.update() : win.updater.check()
+                    }
+                    QQC.Label {
+                        objectName: "islandUpdateStatus"
+                        Layout.maximumWidth: 360
+                        visible: text !== ""
+                        text: win.updater ? L.islandUpdateText(win.updater.supported, win.updater.state, win.updater.changes, win.updater.blocked, win.updater.version) : ""
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        opacity: 0.7
+                        font: Kirigami.Theme.smallFont
                     }
                     QQC.Button {
                         objectName: "tourAgain"

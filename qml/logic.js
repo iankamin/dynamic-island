@@ -208,7 +208,19 @@ function eventWhen(ev) {
 
 // The battery ring's tooltip: "82% · Charging · 1 h 20 min until full", "45% · 2 h 5 min left",
 // "100% · Fully charged". state is the battery's sysfs status; minutes -1 when unknown.
-function batteryTooltip(percent, state, minutes) {
+// With more than one battery ({percent, state, minutes} each), that line is their total and each
+// battery gets its own line below. One waiting its turn isn't "plugged in" or "on battery" itself.
+function batteryTooltip(percent, state, minutes, batteries) {
+    if (batteries && batteries.length > 1) {
+        const lines = batteries.map((b, i) => {
+            const waiting = b.state !== "Full" && b.state !== "Charging" && b.state !== "Discharging" && b.percent < 100
+            const line = waiting && state === "Discharging" ? b.percent + "% · Not in use"
+                       : waiting && state === "Charging" ? b.percent + "% · Waiting to charge"
+                       : batteryTooltip(b.percent, b.state, b.minutes)
+            return "Battery " + (i + 1) + ": " + line
+        })
+        return ["Total: " + batteryTooltip(percent, state, minutes)].concat(lines).join("\n")
+    }
     const time = minutes >= 0 ? (minutes >= 60 ? Math.floor(minutes / 60) + " h" + (minutes % 60 ? " " + (minutes % 60) + " min" : "") : minutes + " min") : ""
     const parts = [percent + "%"]
     if (state === "Full" || (state !== "Discharging" && percent >= 100))
@@ -220,6 +232,29 @@ function batteryTooltip(percent, state, minutes) {
     else if (state === "Discharging")
         parts.push(time ? time + " left" : "On battery")
     return parts.join(" · ")
+}
+
+// The line under Settings → General's update button; the arguments are IslandUpdater's properties.
+function islandUpdateText(supported, state, changes, blocked, version) {
+    if (!supported)
+        return "This needs Git and the source folder the island was built in."
+    switch (state) {
+    case "": return "Installed version: " + version
+    case "current": return "Up to date (" + version + ")"
+    case "failed": return "Couldn't check or start the update. Try again in a moment."
+    case "updating": return "Updating in a terminal. The island restarts when it's done."
+    case "available": break
+    default: return ""
+    }
+    const shown = changes.slice(0, 5).map(c => "• " + c)
+    if (changes.length > 5)
+        shown.push("and " + (changes.length - 5) + " more")
+    const why = { branch: "To update, switch the source folder to the main branch, then check again.",
+                  changes: "To update, commit or stash the changes in the source folder, then check again.",
+                  diverged: "To update, merge or rebase main in the source folder, then check again." }
+    if (blocked)
+        shown.push(why[blocked] || "The source folder can't be updated.")
+    return [changes.length === 1 ? "1 new change:" : changes.length + " new changes:"].concat(shown).join("\n")
 }
 
 // Countries with a public holiday calendar from Google, and the region code that picks each

@@ -1,5 +1,8 @@
 #include "systemstatus.h"
 
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
 #include <QTest>
 
 class TestSystemStatus : public QObject
@@ -59,6 +62,99 @@ private Q_SLOTS:
         QCOMPARE(SystemStatus::minutesLeft(QStringLiteral("Discharging"), 30000000, 57000000, 0), -1);
         // A trickle that would take days isn't an estimate.
         QCOMPARE(SystemStatus::minutesLeft(QStringLiteral("Discharging"), 50000000, 57000000, 100000), -1);
+    }
+
+    void testReadBatteries()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        auto supply = [&tmp](const QString &name, const QMap<QString, QString> &files) {
+            QVERIFY(QDir(tmp.path()).mkpath(name));
+            for (auto it = files.begin(); it != files.end(); ++it) {
+                QFile f(tmp.filePath(name + QLatin1Char('/') + it.key()));
+                QVERIFY(f.open(QIODevice::WriteOnly));
+                f.write(it.value().toUtf8() + '\n');
+            }
+        };
+        QCOMPARE(SystemStatus::readBatteries(tmp.path()).size(), 0);
+        supply(QStringLiteral("AC"), {{QStringLiteral("type"), QStringLiteral("Mains")}, {QStringLiteral("online"), QStringLiteral("0")}});
+        supply(QStringLiteral("BAT1"), {{QStringLiteral("type"), QStringLiteral("Battery")}, {QStringLiteral("present"), QStringLiteral("1")},
+                                        {QStringLiteral("capacity"), QStringLiteral("77")}, {QStringLiteral("status"), QStringLiteral("Discharging")},
+                                        {QStringLiteral("energy_now"), QStringLiteral("36760000")}, {QStringLiteral("energy_full"), QStringLiteral("47520000")},
+                                        {QStringLiteral("power_now"), QStringLiteral("-10121000")}});
+        // Only reports charge: 2 of 4 Ah at 1 A and 10 V is 20 of 40 Wh at 10 W.
+        supply(QStringLiteral("BAT0"), {{QStringLiteral("type"), QStringLiteral("Battery")}, {QStringLiteral("capacity"), QStringLiteral("50")},
+                                        {QStringLiteral("status"), QStringLiteral("Not charging")}, {QStringLiteral("charge_now"), QStringLiteral("2000000")},
+                                        {QStringLiteral("charge_full"), QStringLiteral("4000000")}, {QStringLiteral("current_now"), QStringLiteral("1000000")},
+                                        {QStringLiteral("voltage_min_design"), QStringLiteral("10000000")}, {QStringLiteral("voltage_now"), QStringLiteral("12000000")}});
+        // A mouse's battery and an empty bay don't power the computer.
+        supply(QStringLiteral("hidpp_battery_0"), {{QStringLiteral("type"), QStringLiteral("Battery")}, {QStringLiteral("scope"), QStringLiteral("Device")},
+                                                   {QStringLiteral("capacity"), QStringLiteral("5")}});
+        supply(QStringLiteral("BAT2"), {{QStringLiteral("type"), QStringLiteral("Battery")}, {QStringLiteral("present"), QStringLiteral("0")},
+                                        {QStringLiteral("capacity"), QStringLiteral("0")}});
+
+        const auto found = SystemStatus::readBatteries(tmp.path());
+        QCOMPARE(found.size(), 2);
+        QCOMPARE(found[0].percent, 50);
+        QCOMPARE(found[0].status, QStringLiteral("Not charging"));
+        QCOMPARE(found[0].now, 20000000);
+        QCOMPARE(found[0].full, 40000000);
+        QCOMPARE(found[0].rate, 10000000);
+        QCOMPARE(found[1].percent, 77);
+        QCOMPARE(found[1].now, 36760000);
+        QCOMPARE(found[1].rate, 10121000);
+    }
+
+    void testCombineBatteries()
+    {
+        using B = SystemStatus::Battery;
+        const QString charging = QStringLiteral("Charging");
+        const QString discharging = QStringLiteral("Discharging");
+        const QString full = QStringLiteral("Full");
+        const QString idle = QStringLiteral("Not charging");
+
+        QCOMPARE(SystemStatus::combine({}).percent, -1);
+        QCOMPARE(SystemStatus::combine({}).minutes, -1);
+
+        // One battery keeps its own reading, even if the energy would round differently.
+        auto t = SystemStatus::combine({B{79, discharging, 30000000, 37500000, 15000000}});
+        QCOMPARE(t.percent, 79);
+        QCOMPARE(t.status, discharging);
+        QCOMPARE(t.minutes, 120);
+
+        // From a real laptop: a small full battery idle while the big one drains. The average
+        // would be 89%, and the full one still counts towards the time.
+        t = SystemStatus::combine({B{100, full, 18080000, 18080000, 0}, B{77, discharging, 36760000, 47520000, 10121000}});
+        QCOMPARE(t.percent, 84);
+        QCOMPARE(t.status, discharging);
+        QCOMPARE(t.minutes, 325);
+
+        // Both draining: their draws add up.
+        t = SystemStatus::combine({B{50, discharging, 10000000, 20000000, 5000000}, B{50, discharging, 20000000, 40000000, 10000000}});
+        QCOMPARE(t.percent, 50);
+        QCOMPARE(t.minutes, 120);
+
+        // One charging, the other waiting: both have to fill up, whichever comes first.
+        t = SystemStatus::combine({B{50, idle, 10000000, 20000000, 0}, B{50, charging, 20000000, 40000000, 15000000}});
+        QCOMPARE(t.status, charging);
+        QCOMPARE(t.minutes, 120);
+        t = SystemStatus::combine({B{50, charging, 20000000, 40000000, 15000000}, B{50, idle, 10000000, 20000000, 0}});
+        QCOMPARE(t.status, charging);
+        QCOMPARE(t.minutes, 120);
+
+        t = SystemStatus::combine({B{100, full, 20000000, 20000000, 0}, B{100, full, 40000000, 40000000, 0}});
+        QCOMPARE(t.percent, 100);
+        QCOMPARE(t.status, full);
+        QCOMPARE(t.minutes, -1);
+        // Held below full by a charge limit.
+        t = SystemStatus::combine({B{100, full, 20000000, 20000000, 0}, B{80, idle, 32000000, 40000000, 0}});
+        QCOMPARE(t.percent, 87);
+        QCOMPARE(t.status, idle);
+
+        // A battery that doesn't say how much it holds can't be weighed.
+        t = SystemStatus::combine({B{100, full, 0, 0, 0}, B{50, discharging, 20000000, 40000000, 10000000}});
+        QCOMPARE(t.percent, 75);
+        QCOMPARE(t.minutes, -1);
     }
 
     void testPluggedIn()

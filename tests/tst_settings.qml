@@ -57,6 +57,50 @@ TestCase {
         verify(!findChild(win.contentItem, "historyKind-apps").enabled)
     }
 
+    Component {
+        id: updaterComp
+        QtObject {
+            property bool supported: true
+            property string state: ""
+            property var changes: []
+            property string blocked: ""
+            property string version: "abc1234"
+            property var calls: []
+            function check() { calls = calls.concat("check") }
+            function update() { calls = calls.concat("update") }
+        }
+    }
+
+    function test_island_update_button() {
+        const { win } = make()
+        const button = findChild(win.contentItem, "islandUpdate")
+        const status = findChild(win.contentItem, "islandUpdateStatus")
+        compare(button.enabled, false)
+        const updater = createTemporaryObject(updaterComp, tc)
+        win.updater = updater
+        compare(button.enabled, true)
+        compare(button.text, "Check for updates")
+        compare(status.text, "Installed version: abc1234")
+        button.clicked()
+        compare(updater.calls, ["check"])
+        updater.state = "checking"
+        compare(button.enabled, false)
+        updater.changes = ["A new thing"]
+        updater.state = "available"
+        compare(button.enabled, true)
+        compare(button.text, "Update now")
+        verify(status.text.includes("A new thing"))
+        button.clicked()
+        compare(updater.calls, ["check", "update"])
+        // While something stops the update, the button checks again instead.
+        updater.blocked = "changes"
+        compare(button.text, "Check for updates")
+        button.clicked()
+        compare(updater.calls, ["check", "update", "check"])
+        updater.supported = false
+        compare(button.enabled, false)
+    }
+
     function test_close_and_clipboard_choices() {
         const { prefs, win } = make()
         win.page = 1
