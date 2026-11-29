@@ -18,6 +18,7 @@ Item {
             now: () => stage.now
             onOpenRequested: (id, entry) => stage.calls.push("open " + id + " " + entry)
             onRemoveRequested: id => stage.calls.push("remove " + id)
+            onRemoveGroupRequested: key => stage.calls.push("remove group " + key)
             onClearRequested: stage.calls.push("clear")
         }
     }
@@ -39,11 +40,13 @@ Item {
             return createTemporaryObject(comp, stage, { groups: groups !== undefined ? groups : fixture(false), lastSeen: 0 })
         }
 
-        function rows(t) {
+        function rows(t) { return all(t, "notifRow") }
+
+        function all(t, name) {
             const out = []
             const walk = item => {
                 for (const c of item.children) {
-                    if (c.objectName === "notifRow")
+                    if (c.objectName === name)
                         out.push(c)
                     walk(c)
                 }
@@ -80,6 +83,17 @@ Item {
             tryCompare(x, "visible", true)
             mouseClick(x)
             compare(stage.calls, ["remove t2"])
+        }
+
+        function test_remove_group() {
+            const t = make()
+            // One per card, shown without pointing at it. The left column comes first.
+            const buttons = all(t, "notifRemoveGroup")
+            compare(buttons.length, 2)
+            compare(buttons.every(b => b.visible), true)
+            mouseClick(buttons[0])
+            mouseClick(buttons[1])
+            compare(stage.calls, ["remove group org.telegram.desktop", "remove group discord"])
         }
 
         function test_clear() {

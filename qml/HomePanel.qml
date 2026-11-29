@@ -561,6 +561,7 @@ Item {
                         panel.notificationClicked(entry, origin)
                 }
                 onRemoveRequested: id => panel.history.remove(id)
+                onRemoveGroupRequested: key => panel.history.removeGroup(key)
                 onClearRequested: panel.history.clear()
             }
         }

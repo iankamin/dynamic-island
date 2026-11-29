@@ -30,6 +30,8 @@ QtObject {
 
     function markSeen(id) { edit(items.map(r => r.id === id ? Object.assign({}, r, { seen: true }) : r)) }
     function remove(id) { edit(items.filter(r => r.id !== id)) }
+    // Everything in one of the groups, by its key.
+    function removeGroup(key) { edit(items.filter(r => r.key !== key)) }
     function clear() { edit([]) }
     function leave() { lastSeen = now() }
 

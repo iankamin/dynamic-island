@@ -76,6 +76,24 @@ TestCase {
         compare(editedSpy.count, 4)
     }
 
+    function test_remove_group() {
+        const h = make()
+        // Same name, but not the same app.
+        const script = Object.assign({}, telegram, { desktopEntry: "" })
+        h.add(telegram)
+        h.add(script)
+        h.add(telegram)
+        compare(h.groups.length, 2)
+        editedSpy.clear()
+        h.removeGroup("org.telegram.desktop")
+        compare(h.items.map(r => r.key), ["app:Telegram"])
+        compare(h.newCount, 1)
+        // Saved once, not once per notification.
+        compare(editedSpy.count, 1)
+        h.removeGroup("app:Telegram")
+        compare(h.items.length, 0)
+    }
+
     function test_save_off_hides_count() {
         const h = make()
         h.add(telegram)

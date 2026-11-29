@@ -14,6 +14,7 @@ Item {
 
     signal openRequested(string id, string desktopEntry, string origin)
     signal removeRequested(string id)
+    signal removeGroupRequested(string key)
     signal clearRequested()
 
     Item {
@@ -118,6 +119,29 @@ Item {
         }
     }
 
+    component RemoveButton: Rectangle {
+        id: removeButton
+        signal clicked()
+        width: 20
+        height: 20
+        radius: 10
+        color: removeArea.containsMouse ? palette.button : "transparent"
+        Kirigami.Icon {
+            anchors.centerIn: parent
+            width: 11
+            height: 11
+            source: "window-close-symbolic"
+            color: removeArea.containsMouse ? palette.windowText : palette.placeholderText
+            isMask: true
+        }
+        MouseArea {
+            id: removeArea
+            anchors.fill: parent
+            hoverEnabled: true
+            onClicked: removeButton.clicked()
+        }
+    }
+
     component GroupCard: Rectangle {
         id: card
         required property var modelData
@@ -159,12 +183,21 @@ Item {
                 }
                 Text {
                     id: countText
-                    anchors.right: parent.right
-                    anchors.rightMargin: 6
+                    anchors.right: removeGroup.left
+                    anchors.rightMargin: 4
                     anchors.verticalCenter: appIcon.verticalCenter
                     text: card.modelData.rows.length > 1 ? card.modelData.rows.length : ""
                     color: palette.placeholderText
                     font.pixelSize: 12
+                }
+                // Above the rows' own buttons, but always shown.
+                RemoveButton {
+                    id: removeGroup
+                    objectName: "notifRemoveGroup"
+                    anchors.right: parent.right
+                    anchors.rightMargin: 6
+                    anchors.verticalCenter: appIcon.verticalCenter
+                    onClicked: tab.removeGroupRequested(card.modelData.key)
                 }
             }
 
@@ -222,38 +255,21 @@ Item {
                         x: 22
                         anchors.top: titleText.bottom
                         anchors.topMargin: 3
-                        width: removeButton.x - x - 10
+                        width: removeRow.x - x - 10
                         text: row.modelData.body
                         color: palette.placeholderText
                         font.pixelSize: 11
                         elide: Text.ElideRight
                     }
-                    Rectangle {
-                        id: removeButton
+                    RemoveButton {
+                        id: removeRow
                         objectName: "notifRemove"
                         visible: hover.hovered
                         anchors.right: parent.right
                         anchors.rightMargin: 6
                         anchors.bottom: parent.bottom
                         anchors.bottomMargin: 4
-                        width: 20
-                        height: 20
-                        radius: 10
-                        color: removeArea.containsMouse ? palette.button : "transparent"
-                        Kirigami.Icon {
-                            anchors.centerIn: parent
-                            width: 11
-                            height: 11
-                            source: "window-close-symbolic"
-                            color: removeArea.containsMouse ? palette.windowText : palette.placeholderText
-                            isMask: true
-                        }
-                        MouseArea {
-                            id: removeArea
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            onClicked: tab.removeRequested(row.modelData.id)
-                        }
+                        onClicked: tab.removeRequested(row.modelData.id)
                     }
                 }
             }

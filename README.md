@@ -44,7 +44,7 @@ https://github.com/user-attachments/assets/41d47ead-64d6-4dfa-99cd-7c2cd56dae01
 - Music: cover with a soft colour glow, seeking, shuffle, repeat and player volume. With more than one player open, chips pick which one the island follows. The level bars, seek bars and a thin edge on the pill take the cover's main colour (Settings → Look). The lyrics button shows synced lyrics from LRCLIB; click a line to jump to it.
 - Timer: drag the minute tape or pick a preset, or start a Pomodoro (25 minutes of focus, 5 minute breaks, a long one every fourth). The pill's countdown turns red while focusing and green on a break.
 - Sound mixer: a menu of every output and one of every input (HDMI, DisplayPort and virtual devices too), the volume of every output in use, mic level, and each app's volume and output. An app's output button turns amber when it isn't on the default output; click the app's icon to mute it. While several outputs are playing, the idle pill shows the volume of each.
-- Notifications: the saved ones from the last 7 days, grouped by app, with the new ones marked. Click one to open its app. Settings choose how long they're kept and which kinds and apps are saved.
+- Notifications: the saved ones from the last 7 days, grouped by app, with the new ones marked. Click one to open its app, or the X at the top of an app's card to clear all of that app's notifications. Settings choose how long they're kept and which kinds and apps are saved.
 - To-Do: add tasks, tick them off and clear the done ones.
 - Deleting a note, clipboard item or task shows Undo for a few seconds.
 - With Plasma's clipboard history, Save to notes keeps the selected text or link as a new note.
