@@ -42,20 +42,23 @@ QString NotesStore::read(const QString &id) const
     return QString::fromUtf8(file.readAll());
 }
 
-void NotesStore::write(const QString &id, const QString &text)
+bool NotesStore::write(const QString &id, const QString &text)
 {
     const QString path = pathFor(id);
     if (path.isEmpty())
-        return;
+        return false;
+    bool ok = true;
     if (text.trimmed().isEmpty()) {
-        QFile::remove(path);
+        ok = !QFile::exists(path) || QFile::remove(path);
     } else {
         QFile file(path);
         if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
-            return;
-        file.write(text.toUtf8());
+            return false;
+        const QByteArray bytes = text.toUtf8();
+        ok = file.write(bytes) == bytes.size() && file.flush();
     }
     scan();
+    return ok;
 }
 
 void NotesStore::scan()

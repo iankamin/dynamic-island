@@ -857,6 +857,18 @@ TestCase {
         compare(merged.map(e => e.title), ["Karva Chauth", "Standup", "Diwali"])
     }
 
+    function test_power_profile() {
+        compare(L.profileName("power-saver"), "Power Save")
+        compare(L.profileName("balanced"), "Balanced")
+        compare(L.profileName("performance"), "Performance")
+        compare(L.profileName("custom"), "custom")
+        compare(L.batteryIcon(81, false, "power-saver"), "battery-080-profile-powersave")
+        compare(L.batteryIcon(81, false, "balanced"), "battery-080")
+        compare(L.batteryIcon(81, true, "balanced"), "battery-080-charging")
+        compare(L.batteryIcon(100, true, "performance"), "battery-100-charging-profile-performance")
+        compare(L.batteryIcon(4, false, ""), "battery-000")
+    }
+
     function test_island_update_text() {
         const t = (state, changes, blocked) => L.islandUpdateText(true, state, changes || [], blocked || "", "abc1234")
         verify(L.islandUpdateText(false, "", [], "", "").includes("source folder"))
@@ -897,10 +909,10 @@ TestCase {
     }
 
     function test_pill_menu() {
-        const plain = L.pillMenu({ dnd: false, hidden: false }).map(r => r.key)
-        compare(plain, ["dnd-hour", "timers", "hide-hour", "settings"])
-        const flipped = L.pillMenu({ dnd: true, hidden: true }).map(r => r.key)
-        compare(flipped, ["dnd-off", "timers", "show", "settings"])
+        const plain = L.pillMenu({ dnd: false }).map(r => r.key)
+        compare(plain, ["dnd-hour", "timers", "settings"])
+        const flipped = L.pillMenu({ dnd: true }).map(r => r.key)
+        compare(flipped, ["dnd-off", "timers", "settings"])
         compare(L.pillMenu({}).find(r => r.key === "timers").minutes, [5, 10, 25])
     }
 

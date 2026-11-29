@@ -21,6 +21,17 @@ Item {
     // Plasma's history can only be changed in Plasma's own clipboard popup; this asks for it.
     property bool readOnly: false
     signal manageRequested()
+    // Saves text as a new note and returns whether it worked; null leaves the button out.
+    property var saveNote: null
+    // The item just saved: its button stays off until another is picked, so a double click saves one note.
+    property string savedId: ""
+    onSelectedIdChanged: savedId = ""
+
+    function showToast(text) {
+        toastText.text = text
+        toast.opacity = 1
+        toastTimer.restart()
+    }
 
     readonly property var rows: L.clipRows(items, query, kind)
     readonly property var visibleItems: rows.filter(r => !r.header)
@@ -100,13 +111,19 @@ Item {
             spacing: 2
             model: tab.rows
             boundsBehavior: Flickable.StopAtBounds
-            QQC.ScrollBar.vertical: QQC.ScrollBar { policy: QQC.ScrollBar.AsNeeded }
+            QQC.ScrollBar.vertical: QQC.ScrollBar {
+                id: listBar
+                objectName: "clipScrollBar"
+                policy: QQC.ScrollBar.AsNeeded
+            }
+            // The bar lies over the list, so the rows stop short of it and the times stay readable.
+            readonly property real rowWidth: width - (listBar.size < 1 ? listBar.width + 4 : 0)
 
             delegate: Item {
                 id: row
                 required property var modelData
                 required property int index
-                width: list.width
+                width: list.rowWidth
                 height: modelData.header ? 26 : 38
 
                 Text {
@@ -187,6 +204,7 @@ Item {
                             }
                             Text {
                                 id: when
+                                objectName: row.modelData.header ? "" : "clipTime-" + row.modelData.id
                                 visible: !row.modelData.pinned
                                 anchors.right: parent.right
                                 anchors.verticalCenter: parent.verticalCenter
@@ -288,8 +306,7 @@ Item {
                     text: "Copy"
                     onClicked: {
                         tab.copyRequested(tab.selectedId)
-                        toast.opacity = 1
-                        toastTimer.restart()
+                        tab.showToast("Copied")
                     }
                 }
                 Pill {
@@ -313,15 +330,34 @@ Item {
                     onClicked: tab.removeRequested(tab.selectedId)
                 }
             }
-            Pill {
-                objectName: "clipManage"
+            Row {
                 visible: tab.readOnly
                 anchors.right: parent.right
-                height: 32
-                iconName: "klipper-symbolic"
-                text: "Manage in Plasma"
-                toolTip: "Pin, edit or delete items in Plasma's clipboard"
-                onClicked: tab.manageRequested()
+                spacing: 8
+                Pill {
+                    objectName: "clipSaveNote"
+                    visible: tab.saveNote !== null
+                    height: 32
+                    // Notes are plain text, so an image can't be one.
+                    enabled: tab.selected !== null && tab.selected.kind !== "image" && tab.savedId !== tab.selectedId
+                    opacity: enabled ? 1 : 0.4
+                    iconName: "document-edit-symbolic"
+                    text: "Save to notes"
+                    onClicked: {
+                        const saved = tab.saveNote(tab.selected.text)
+                        if (saved)
+                            tab.savedId = tab.selectedId
+                        tab.showToast(saved ? "Saved to notes" : "Couldn't save the note")
+                    }
+                }
+                Pill {
+                    objectName: "clipManage"
+                    height: 32
+                    iconName: "klipper-symbolic"
+                    text: "Manage in Plasma"
+                    toolTip: "Pin, edit or delete items in Plasma's clipboard"
+                    onClicked: tab.manageRequested()
+                }
             }
             Pill {
                 objectName: "clipClear"
@@ -350,6 +386,7 @@ Item {
         Behavior on opacity { NumberAnimation { duration: 200 } }
         Text {
             id: toastText
+            objectName: "clipToastText"
             anchors.centerIn: parent
             text: "Copied"
             color: palette.window

@@ -23,7 +23,7 @@ https://github.com/user-attachments/assets/41d47ead-64d6-4dfa-99cd-7c2cd56dae01
 - While a download, copy or extraction runs, it takes a turn too: the file name or "3 jobs", the combined percent and a thin line filling along the bottom. Point at it to see each job and its time left. On the music and timer turns, a small blue chip shows jobs are running.
 - Scroll up or down on it to change the volume (Settings → Behaviour can turn that off while it's idle), or the minutes left while the timer shows. Middle-click plays or pauses.
 - Point at it to see the song title and a seek bar you can drag. Click it, or press Meta+N from anywhere, to open the panel. Meta+N again or Esc closes it. With the panel open from the keyboard, 1–9 or Tab switch tabs, Space plays or pauses and ←/→ seek 5 seconds. Meta+Shift+V opens clipboard history with the search box ready. Both keys can be changed in System Settings → Shortcuts → Dynamic Island; to use Meta+V for clipboard history, first take it off Plasma's own clipboard popup there.
-- Right-click it for a quick menu: pause notifications for an hour, start a 5, 10 or 25 minute timer, hide the island for an hour (Meta+N brings it back), or open Settings.
+- Right-click it for a quick menu: pause notifications for an hour, start a 5, 10 or 25 minute timer, or open Settings.
 - It can hide while a window is behind it (Settings → Behaviour, off by default). Hold the pointer at the screen edge where it was: the edge glows in the accent colour, and after a wait you choose (0 to 3 seconds) the island comes out. The edge stays clickable for the window there. When you switch to a desktop or Activity with a window there, the island stays a moment longer before it hides.
 - Choose between a notch joined to the top edge or a floating pill. Switching animates.
 - Dark or light colours (or follow Plasma's colour scheme), or any colour of your own; text turns dark or light to stay readable. An opacity slider makes it see-through, with KWin's blur behind it if you like. The blur strength slider changes KWin's own setting, so it applies to every blurred window.
@@ -46,11 +46,12 @@ https://github.com/user-attachments/assets/41d47ead-64d6-4dfa-99cd-7c2cd56dae01
 - Notifications: the saved ones from the last 7 days, grouped by app, with the new ones marked. Click one to open its app. Settings choose how long they're kept and which kinds and apps are saved.
 - To-Do: add tasks, tick them off and clear the done ones.
 - Deleting a note, clipboard item or task shows Undo for a few seconds.
+- With Plasma's clipboard history, Save to notes keeps the selected text or link as a new note.
 - From the `⋯` menu: clipboard history, notes, a shelf for dragged files, quick links to sites and folders, and a colour picker.
 
 ### Quick buttons
 
-The panel has buttons for battery, volume, Wi-Fi (right-click for Plasma's network popup), Bluetooth (with a badge for a connected device's battery), do not disturb, keeping the screen awake, screenshot and lock.
+The panel has buttons for battery (click it for the next power profile: power save, balanced, performance), volume, Wi-Fi (right-click for Plasma's network popup), Bluetooth (with a badge for a connected device's battery), do not disturb, keeping the screen awake, screenshot and lock.
 
 ## Requirements
 

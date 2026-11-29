@@ -482,11 +482,6 @@ Window {
             } else if (key === "dnd-off") {
                 dndHour.stop()
                 SystemStatus.setDnd(false)
-            } else if (key === "hide-hour") {
-                island.hiddenByUser = true
-                hideHour.restart()
-            } else if (key === "show") {
-                island.hiddenByUser = false
             } else if (key === "settings") {
                 root.showSettings()
             }
@@ -503,8 +498,6 @@ Window {
             focusCheck.stop()
             plasmaClipboard.refresh()
             root.traceStep("open")
-            // Opening the panel (Meta+N) brings a hidden island back.
-            hiddenByUser = false
             SystemStatus.refresh()
             calendarSource.refreshIfStale()
         }
@@ -538,7 +531,7 @@ Window {
         settingsWindow.raise()
         settingsWindow.requestActivate()
     }
-    // "Pause notifications for 1 hour" and "Hide for 1 hour" from the pill's menu.
+    // "Pause notifications for 1 hour" from the pill's menu.
     Timer {
         id: dndHour
         interval: 3600000
@@ -548,11 +541,6 @@ Window {
     Connections {
         target: SystemStatus
         function onChanged() { if (!SystemStatus.dnd) dndHour.stop() }
-    }
-    Timer {
-        id: hideHour
-        interval: 3600000
-        onTriggered: island.hiddenByUser = false
     }
 
     // A backstop for the charge level; plugging in and pulling the charger arrive from UPower at once.

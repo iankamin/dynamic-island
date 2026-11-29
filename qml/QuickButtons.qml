@@ -18,34 +18,20 @@ Row {
     // Something opened outside the panel, which would cover it.
     signal closeRequested()
 
-    Rectangle {
+    BatteryButton {
+        id: batteryButton
+        objectName: "qb-battery"
         visible: SystemStatus.battery >= 0 && !quick.hidden.includes("battery")
         anchors.verticalCenter: parent.verticalCenter
-        width: battRow.implicitWidth + 24
-        height: 30
-        radius: 15
-        color: palette.base
-
-        Row {
-            id: battRow
-            anchors.centerIn: parent
-            spacing: 6
-            Kirigami.Icon {
-                anchors.verticalCenter: parent.verticalCenter
-                width: 16
-                height: 16
-                readonly property int level: Math.round(SystemStatus.battery / 20) * 20
-                source: "battery-" + String(level).padStart(3, "0") + (SystemStatus.charging ? "-charging" : "")
-                color: palette.windowText
-                isMask: true
-            }
-            Text {
-                anchors.verticalCenter: parent.verticalCenter
-                text: SystemStatus.battery + "%"
-                color: palette.windowText
-                font.pixelSize: 12
-            }
-        }
+        battery: SystemStatus.battery
+        charging: SystemStatus.charging
+        profile: PowerProfiles.profile
+        canSwitch: PowerProfiles.available
+        onClicked: PowerProfiles.cycle()
+    }
+    Connections {
+        target: PowerProfiles
+        function onFailed() { batteryButton.showFailed() }
     }
 
     QuickButton {

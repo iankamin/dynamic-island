@@ -27,7 +27,7 @@ Item {
             property bool coverTinted: false
             property color coverTint: "transparent"
             property int tourStep: 0
-            property var menuRows: L.pillMenu({ dnd: false, hidden: false })
+            property var menuRows: L.pillMenu({ dnd: false })
             property var picked: []
             property int nextCalls: 0
             property int skipCalls: 0

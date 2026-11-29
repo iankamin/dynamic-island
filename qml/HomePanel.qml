@@ -482,6 +482,7 @@ Item {
             sourceComponent: ClipboardTab {
                 items: panel.clipboard.items
                 readOnly: !!panel.clipboard.readOnly
+                saveNote: panel.notes ? text => panel.notes.write(panel.notes.newId(), text) : null
                 // Closed first: Plasma's popup opens at the pointer, where the panel would cover it.
                 onManageRequested: {
                     const clipboard = panel.clipboard

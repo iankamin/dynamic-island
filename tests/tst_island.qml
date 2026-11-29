@@ -903,13 +903,29 @@ Item {
             mouseMove(island, 10, 10)
             mouseClick(island, 10, 10, Qt.RightButton)
             compare(island.mode, "menu")
-            tryCompare(island, "height", 16 + 4 * 36)
+            tryCompare(island, "height", 16 + 3 * 36)
             verify(findChild(island, "menu-dnd-hour").visible)
-            verify(findChild(island, "menu-hide-hour").visible)
             verify(findChild(island, "menu-settings").visible)
             // The panel never opens from a right click.
             wait(400)
             compare(island.open, false)
+        }
+
+        function test_menu_timer_row_is_centered() {
+            const { island } = make(null)
+            mouseMove(island, 10, 10)
+            mouseClick(island, 10, 10, Qt.RightButton)
+            tryCompare(island, "width", island.size.w)
+            tryCompare(island, "height", island.size.h)
+            const menu = findChild(island, "pillMenu")
+            const left = i => i.mapToItem(menu, 0, 0).x
+            const chips = [5, 10, 25].map(m => findChild(island, "menu-timer-" + m))
+            const last = chips[2]
+            // The same space at both ends, and the buttons are equally wide.
+            compare(left(findChild(island, "menu-timer-icon")), 10)
+            fuzzyCompare(menu.width - (left(last) + last.width), 10, 0.1)
+            fuzzyCompare(chips[0].width, chips[1].width, 0.1)
+            fuzzyCompare(chips[1].width, last.width, 0.1)
         }
 
         function test_menu_rows_send_actions() {
@@ -961,17 +977,6 @@ Item {
             mouseClick(island, island.width / 2, island.height - 3)
             compare(island.menuOpen, false)
             compare(island.open, false)
-        }
-
-        function test_hidden_by_user_folds_away() {
-            const { island } = make(null)
-            island.hiddenByUser = true
-            compare(island.tucked, true)
-            tryCompare(island, "height", 0)
-            // Alerts still come out of the sliver.
-            island.showAlert({ kind: "volume", value: 40, muted: false }, 2000)
-            compare(island.tucked, false)
-            tryCompare(island, "height", 32)
         }
 
         // A window over the whole top of the screen, and the middle of the hidden pill.
@@ -1116,7 +1121,7 @@ Item {
         }
 
         function test_dodge_switch_from_full_screen_stays_hidden() {
-            for (const why of ["coveredByFullScreen", "hiddenByUser"]) {
+            for (const why of ["coveredByFullScreen"]) {
                 const { island } = make(null)
                 island.dodge = true
                 island.windowsBehind = bigWindow
@@ -1134,14 +1139,14 @@ Item {
             }
         }
 
-        function test_dodge_leaves_full_screen_and_hidden_alone() {
+        function test_dodge_leaves_full_screen_alone() {
             const { island } = make(null)
             island.dodge = true
             island.revealDelay = 0
             island.windowsBehind = bigWindow
             island.edgeX = middleOf(island)
             tryCompare(island, "revealed", true)
-            for (const why of ["coveredByFullScreen", "hiddenByUser"]) {
+            for (const why of ["coveredByFullScreen"]) {
                 island[why] = true
                 compare(island.tucked, true, why)
                 compare(island.edgeGlow, false, why)
@@ -1472,6 +1477,18 @@ Item {
             // One player: no chips.
             island.playerChoices = [stage.fakePlayer({ objectName: "brave", identity: "Brave" })]
             compare(chips.visible, false)
+        }
+
+        function test_clipboard_item_saves_as_a_new_note() {
+            const { island } = make(null)
+            const written = []
+            island.notes = { notes: [], newId: () => "20261129-1", read: () => "", write: (id, text) => { written.push([id, text]); return true } }
+            island.clipboard = { readOnly: true, items: [{ id: "a", kind: "text", text: "Keep this", pinned: false, time: Date.now() }] }
+            const panel = openTab(island, "clipboard")
+            const button = findChild(panel, "clipSaveNote")
+            verify(button.visible)
+            button.clicked()
+            compare(written, [["20261129-1", "Keep this"]])
         }
 
         function test_clipboard_shortcut_opens_search() {

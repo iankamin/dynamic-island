@@ -65,12 +65,14 @@ Slide {
                     label: entry.modelData.label
                     onPicked: island.pickMenu(entry.modelData.key)
                 }
-                // Timer presets sit side by side on one row.
-                Row {
+                // Timer presets sit side by side on one row and share the space beside the icon, which
+                // lines up with the other rows' icons.
+                Item {
                     visible: !!entry.modelData.minutes
                     anchors.fill: parent
-                    spacing: 6
                     Kirigami.Icon {
+                        id: timerIcon
+                        objectName: entry.modelData.minutes ? "menu-timer-icon" : ""
                         x: 10
                         anchors.verticalCenter: parent.verticalCenter
                         width: 16
@@ -79,30 +81,38 @@ Slide {
                         color: palette.windowText
                         isMask: true
                     }
-                    Item { width: 4; height: 1 }
-                    Repeater {
-                        model: entry.modelData.minutes || []
-                        delegate: Rectangle {
-                            required property int modelData
-                            objectName: "menu-timer-" + modelData
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 64
-                            height: 26
-                            radius: 13
-                            color: chipArea.containsMouse ? Qt.rgba(palette.windowText.r, palette.windowText.g, palette.windowText.b, 0.22) : Qt.rgba(palette.windowText.r, palette.windowText.g, palette.windowText.b, 0.1)
-                            Text {
-                                anchors.centerIn: parent
-                                text: parent.modelData + " min"
-                                color: palette.windowText
-                                font.pixelSize: 12
-                                font.weight: Font.DemiBold
-                            }
-                            MouseArea {
-                                id: chipArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: island.pickMenu("timers", parent.modelData)
+                    Row {
+                        id: presets
+                        anchors.left: timerIcon.right
+                        anchors.leftMargin: 10
+                        anchors.right: parent.right
+                        anchors.rightMargin: 10
+                        height: parent.height
+                        spacing: 6
+                        Repeater {
+                            model: entry.modelData.minutes || []
+                            delegate: Rectangle {
+                                required property int modelData
+                                objectName: "menu-timer-" + modelData
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: (presets.width - presets.spacing * (entry.modelData.minutes.length - 1)) / entry.modelData.minutes.length
+                                height: 26
+                                radius: 13
+                                color: chipArea.containsMouse ? Qt.rgba(palette.windowText.r, palette.windowText.g, palette.windowText.b, 0.22) : Qt.rgba(palette.windowText.r, palette.windowText.g, palette.windowText.b, 0.1)
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: parent.modelData + " min"
+                                    color: palette.windowText
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                }
+                                MouseArea {
+                                    id: chipArea
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: island.pickMenu("timers", parent.modelData)
+                                }
                             }
                         }
                     }

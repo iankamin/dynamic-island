@@ -134,8 +134,8 @@ Item {
         const middle = parent ? parent.width / 2 : x + width / 2
         return Qt.rect(Math.round(middle - w / 2), y, w, barHeight)
     }
-    // A full-screen app and "Hide for 1 hour" hide it in their own way, without the edge.
-    readonly property bool dodging: dodge && !coveredByFullScreen && !hiddenByUser && L.windowBehind(windowsBehind, restingRect)
+    // A full-screen app hides it in its own way, without the edge.
+    readonly property bool dodging: dodge && !coveredByFullScreen && L.windowBehind(windowsBehind, restingRect)
     readonly property bool pointerAtEdge: edgeX >= restingRect.x && edgeX <= restingRect.x + restingRect.width
     // Main.qml draws the glow: it's outside the hidden pill.
     readonly property bool edgeGlow: dodging && tucked && pointerAtEdge
@@ -154,7 +154,7 @@ Item {
             return
         revealed = false
         // One switch can pass through a desktop with nothing behind the pill.
-        lingering = switchTimer.running && !coveredByFullScreen && !hiddenByUser
+        lingering = switchTimer.running && !coveredByFullScreen
     }
     // Long enough for the new desktop's windows to be reported.
     Timer {
@@ -271,9 +271,7 @@ Item {
     // Right-click menu. Its timer rows start the timer here; the rest go out as menuAction(key).
     property bool menuOpen: false
     property bool dnd: false
-    // Folded into a sliver at the top edge, like behind a full-screen app, until shown again.
-    property bool hiddenByUser: false
-    readonly property var menuRows: L.pillMenu({ dnd: dnd, hidden: hiddenByUser })
+    readonly property var menuRows: L.pillMenu({ dnd: dnd })
     signal menuAction(string key)
     // For `--trace`: a press on the pill, and the panel finished building.
     signal pressedForTrace()
@@ -394,7 +392,7 @@ Item {
     property bool coveredByFullScreen: false
     property real sliverWidth: 120
     readonly property bool closedMode: mode === "idle" || mode === "compact" || mode === "peek"
-    readonly property bool tucked: (coveredByFullScreen || hiddenByUser || (dodging && !revealed && !lingering)) && closedMode
+    readonly property bool tucked: (coveredByFullScreen || (dodging && !revealed && !lingering)) && closedMode
     readonly property var size: mode === "alert" ? L.alertSize(alert.kind, barHeight, cornerRadius, alert)
                               : tucked ? { w: sliverWidth, h: 0, r: 6 }
                               : sizes[mode]

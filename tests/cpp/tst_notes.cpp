@@ -36,6 +36,20 @@ private Q_SLOTS:
         QVERIFY(QDir(dir.path()).entryList(QDir::Files).isEmpty());
     }
 
+    void testWriteSaysWhetherItWorked()
+    {
+        QTemporaryDir dir;
+        NotesStore store(dir.path());
+        const QString id = store.newId();
+        QVERIFY(store.write(id, QStringLiteral("x")));
+        QVERIFY(store.write(id, QString()));
+        // Nothing left to delete is fine; a bad id or a missing folder isn't.
+        QVERIFY(store.write(id, QString()));
+        QVERIFY(!store.write(QStringLiteral("../x"), QStringLiteral("x")));
+        QVERIFY(dir.remove());
+        QVERIFY(!store.write(id, QStringLiteral("x")));
+    }
+
     void testNewestFirstAndIdsAreUnique()
     {
         QTemporaryDir dir;

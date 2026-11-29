@@ -22,8 +22,8 @@ public:
     // The note file only appears once something is written to it.
     Q_INVOKABLE QString newId() const;
     Q_INVOKABLE QString read(const QString &id) const;
-    // Blank text deletes the note.
-    Q_INVOKABLE void write(const QString &id, const QString &text);
+    // Blank text deletes the note. Returns whether it worked.
+    Q_INVOKABLE bool write(const QString &id, const QString &text);
 
 Q_SIGNALS:
     void notesChanged();

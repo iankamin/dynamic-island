@@ -234,6 +234,19 @@ function batteryTooltip(percent, state, minutes, batteries) {
     return parts.join(" · ")
 }
 
+// A power profile's name, as in Plasma's battery widget.
+function profileName(key) {
+    return { "power-saver": "Power Save", "balanced": "Balanced", "performance": "Performance" }[key] || key
+}
+
+// Breeze's battery icon for a charge level, with a leaf (power save) or rocket (performance) in
+// the lower right corner. Balanced is the standard profile, so it gets the plain battery.
+function batteryIcon(percent, charging, profile) {
+    const level = Math.max(0, Math.min(100, Math.round(percent / 10) * 10))
+    const symbol = { "power-saver": "-profile-powersave", "performance": "-profile-performance" }[profile] || ""
+    return "battery-" + String(level).padStart(3, "0") + (charging ? "-charging" : "") + symbol
+}
+
 // The line under Settings → General's update button; the arguments are IslandUpdater's properties.
 function islandUpdateText(supported, state, changes, blocked, version) {
     if (!supported)
@@ -689,14 +702,12 @@ function themeColors(light, custom) {
     }
 }
 
-// Rows of the right-click menu on the pill. s: { dnd, hidden }.
+// Rows of the right-click menu on the pill. s: { dnd }.
 function pillMenu(s) {
     return [
         s.dnd ? { key: "dnd-off", label: "Resume notifications", icon: "notifications" }
               : { key: "dnd-hour", label: "Pause notifications for 1 hour", icon: "notifications-disabled" },
         { key: "timers", label: "Timer", icon: "chronometer", minutes: [5, 10, 25] },
-        s.hidden ? { key: "show", label: "Show the island", icon: "view-visible" }
-                 : { key: "hide-hour", label: "Hide for 1 hour", icon: "view-hidden" },
         { key: "settings", label: "Settings", icon: "configure" }
     ]
 }
