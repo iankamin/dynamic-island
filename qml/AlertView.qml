@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Shapes
 import org.kde.kirigami as Kirigami
 import "logic.js" as L
 
@@ -13,6 +14,12 @@ Item {
     onAlertChanged: if (alert) a = alert
     // A notification's action button, by its key.
     signal buttonClicked(string key)
+    // The share of a notification's time that's left, 1 to 0.
+    property real timeLeft: 0
+    // The island's top corners, which the line follows: how far the notch's curves go out past its
+    // sides, or the radius of the floating pill's. Only one of the two is ever non-zero.
+    property real ear: 0
+    property real topR: 0
     readonly property bool hasButtons: a.kind === "notification" && !!a.buttons && a.buttons.length > 0
 
     anchors.fill: parent
@@ -190,6 +197,52 @@ Item {
                 color: palette.placeholderText
                 font.pixelSize: 12
                 elide: Text.ElideRight
+            }
+        }
+    }
+
+    // A strip along the island's top edge, cut to the same corners as the island.
+    component TopStrip: Shape {
+        id: strip
+        property color color
+        readonly property real corner: view.ear + view.topR
+        // How far down the corner's arc the strip goes, and how far along that is.
+        readonly property real depth: Math.min(height, corner)
+        readonly property real along: Math.sqrt(corner * corner - (corner - depth) * (corner - depth))
+        readonly property real side: view.topR > 0 ? view.topR - along : along
+        readonly property int turn: view.topR > 0 ? PathArc.Clockwise : PathArc.Counterclockwise
+        preferredRendererType: Shape.CurveRenderer
+        ShapePath {
+            fillColor: strip.color
+            strokeWidth: -1
+            startX: view.topR; startY: 0
+            PathLine { x: strip.width - view.topR; y: 0 }
+            PathArc { x: strip.width - strip.side; y: strip.depth; radiusX: strip.corner; radiusY: strip.corner; direction: strip.turn }
+            PathLine { x: strip.width - strip.side; y: strip.height }
+            PathLine { x: strip.side; y: strip.height }
+            PathLine { x: strip.side; y: strip.depth }
+            PathArc { x: view.topR; y: 0; radiusX: strip.corner; radiusY: strip.corner; direction: strip.turn }
+        }
+    }
+
+    // Along the very top, from edge to edge; shrinks until the notification disappears. There's no
+    // track behind it: on a see-through island that would hide the background along the edge.
+    Item {
+        id: line
+        objectName: "notificationLine"
+        visible: view.a.kind === "notification"
+        x: -view.ear
+        width: parent.width + 2 * view.ear
+        height: 3
+        Item {
+            objectName: "notificationLineFill"
+            width: parent.width * Math.max(0, Math.min(1, view.timeLeft))
+            height: parent.height
+            clip: true
+            TopStrip {
+                width: line.width
+                height: line.height
+                color: palette.accent
             }
         }
     }

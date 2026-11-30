@@ -41,6 +41,11 @@ Item {
     FontMetrics { id: systemFont }
 
     Component {
+        id: backdropComp
+        Rectangle { width: 1100; height: 520; z: -1; color: "#7fb2e5" }
+    }
+
+    Component {
         id: timerFake
         QtObject {
             property bool running: true
@@ -2248,6 +2253,164 @@ Item {
             compare(island.mode, "alert")
             mouseMove(stage, 1090, 510)
             tryCompare(island, "mode", "idle")
+        }
+
+        function test_notification_line_runs_down() {
+            const { island } = make(null)
+            const note = title => ({ kind: "notification", title: title, body: "", icon: "", desktopEntry: "" })
+            const line = findChild(island, "notificationLine"), fill = findChild(island, "notificationLineFill")
+            island.showAlert(note("one"), 1500)
+            tryCompare(line, "visible", true)
+            tryCompare(island, "width", 400)
+            verify(fill.width > line.width * 0.5, "starts long: " + fill.width + " of " + line.width)
+            tryVerify(() => fill.width < line.width * 0.5, 1500)
+            verify(island.alert !== null)
+            // The next one starts over.
+            island.showAlert(note("two"), 1500)
+            compare(island.alertLeft, 1)
+            const start = Date.now()
+            tryVerify(() => island.alert === null, 3000)
+            const took = Date.now() - start
+            verify(took > 1300 && took < 2200, "closed after " + took + " ms")
+            verify(island.alertLeft < 0.1, "nearly gone when it closes: " + island.alertLeft)
+            // Other alerts have no line.
+            island.showAlert({ kind: "volume", value: 40, muted: false }, 1000)
+            tryCompare(findChild(island, "singleLevel"), "visible", true)
+            compare(line.visible, false)
+            tryVerify(() => island.alert === null, 2000)
+        }
+
+        function test_notification_line_waits_while_hovered() {
+            const { island } = make(null)
+            island.showAlert({ kind: "notification", title: "t", body: "", icon: "", desktopEntry: "" }, 1000)
+            tryVerify(() => island.alertLeft < 0.7, 1000)
+            mouseMove(island, 20, 20)
+            tryCompare(island, "alertHeld", true)
+            const held = island.alertLeft
+            verify(held > 0 && held < 0.8)
+            wait(1200)
+            // Longer than it had left, and the line hasn't moved.
+            verify(island.alert !== null)
+            compare(island.alertLeft, held)
+            // It goes on from there rather than starting over.
+            mouseMove(stage, 1090, 510)
+            tryCompare(island, "alertHeld", false)
+            verify(island.alertLeft <= held + 0.01)
+            const start = Date.now()
+            tryVerify(() => island.alert === null, 2000)
+            verify(Date.now() - start < 1000 * held + 400, "closed after " + (Date.now() - start) + " ms, with " + held + " of 1000 left")
+        }
+
+        function test_notification_line_waits_for_one_that_arrives_under_the_pointer() {
+            const { island } = make(null)
+            mouseMove(island, 20, 20)
+            tryCompare(island, "hovered", true)
+            island.showAlert({ kind: "notification", title: "t", body: "", icon: "", desktopEntry: "" }, 200)
+            wait(400)
+            verify(island.alert !== null)
+            compare(island.alertLeft, 1)
+            // A volume alert taking its place closes on time, even under the pointer.
+            island.showAlert({ kind: "volume", value: 40, muted: false }, 200)
+            tryVerify(() => island.alert === null, 1500)
+        }
+
+        function test_notification_line_follows_the_top_edge_data() {
+            return [
+                { tag: "notch", pill: false, ear: 8 },
+                { tag: "notch with small curves", pill: false, ear: 2 },
+                { tag: "notch without curves", pill: false, ear: 0 },
+                { tag: "floating pill", pill: true, ear: 8 }
+            ]
+        }
+
+        function test_notification_line_follows_the_top_edge(data) {
+            const { island } = make(null)
+            island.earSize = data.ear
+            island.pill = data.pill
+            island.palette.accent = "#ff0000"
+            tryCompare(island, "pillAmount", data.pill ? 1 : 0, 2000)
+            for (const buttons of [[], [{ key: "ok", label: "OK" }]]) {
+                // Held at full, so its whole length is in the accent colour.
+                mouseMove(island, 20, 10)
+                tryCompare(island, "hovered", true)
+                island.showAlert({ kind: "notification", title: "t", body: "b", icon: "", desktopEntry: "", buttons: buttons }, 5000)
+                compare(island.alertLeft, 1)
+                tryCompare(island, "height", island.size.h)
+                tryCompare(island, "width", 400)
+                tryCompare(findChild(island, "notificationLine").parent, "opacity", 1)
+                const line = findChild(island, "notificationLine"), shape = findChild(island, "islandShape")
+                tryCompare(shape, "r", island.size.r)
+                const ear = data.pill ? 0 : data.ear
+                compare(line.mapToItem(island, 0, 0), Qt.point(-ear, 0))
+                compare(line.width, 400 + 2 * ear)
+                compare(findChild(island, "notificationLineFill").width, line.width)
+                verify(line.height <= findChild(island, "alertTitle").mapToItem(island, 0, 0).y)
+
+                waitForRendering(island, 200)
+                const image = grabImage(stage)
+                const at = island.mapToItem(stage, 0, 0)
+                const red = (x, y) => { const c = image.pixel(Math.round(at.x + x), Math.round(at.y + y)); return c.r > 0.8 && c.g < 0.3 }
+                for (const flip of [false, true]) {
+                    const isRed = (x, y) => red(flip ? 399 - x : x, y)
+                    const end = data.tag + (flip ? ", right end" : ", left end")
+                    verify(isRed(200, 0) && isRed(200, 2) && !isRed(200, 3), "3 px from the very top")
+                    if (data.pill) {
+                        // Reaches the corner's curve, and never outside it.
+                        verify(isRed(shape.topR + 1, 0), end)
+                        verify(isRed(shape.topR - 6, 2), end)
+                        verify(!isRed(2, 0) && !isRed(2, 2), end + " stays inside")
+                    } else {
+                        verify(isRed(0, 0) && isRed(0, 2), end)
+                        if (data.ear === 8) {
+                            verify(isRed(-4, 0), end + " follows the curve out")
+                            verify(!isRed(-6, 2), end + " stays inside the curve")
+                        }
+                        verify(!isRed(-data.ear - 1, 0), end + " stops at the edge")
+                    }
+                }
+                island.alert = null
+                mouseMove(stage, 1090, 510)
+                tryCompare(island, "hovered", false)
+            }
+        }
+
+        function test_notification_line_leaves_the_background_as_it_was() {
+            const backdrop = createTemporaryObject(backdropComp, stage)
+            for (const opacity of [0.5, 1]) {
+                const { island } = make(null)
+                island.palette.accent = "#ff0000"
+                island.fillOpacity = opacity
+                island.showAlert({ kind: "notification", title: "t", body: "b", icon: "", desktopEntry: "" }, 3000)
+                tryCompare(island, "width", 400)
+                tryCompare(island, "height", 64)
+                tryVerify(() => island.alertLeft < 0.6, 3000)
+                const image = grabImage(stage)
+                const at = island.mapToItem(stage, 0, 0)
+                const colour = (x, y) => String(image.pixel(Math.round(at.x + x), Math.round(at.y + y)))
+                compare(colour(20, 0), "#ff0000")
+                // Where the line has gone, the top rows look like the rest of the island.
+                for (const x of [300, 350, 399])
+                    for (const y of [0, 1, 2])
+                        compare(colour(x, y), colour(200, 6), x + "," + y + " at opacity " + opacity)
+                if (opacity < 1)
+                    verify(colour(300, 0) !== "#000000", "see-through")
+                island.alert = null
+                island.visible = false
+            }
+            backdrop.visible = false
+        }
+
+        function test_notification_line_takes_no_room() {
+            const { island } = make(null)
+            for (const [buttons, height, title] of [[[], 64, 12], [[{ key: "ok", label: "OK" }], 100, 13]]) {
+                island.showAlert({ kind: "notification", title: "t", body: "b", icon: "", desktopEntry: "", buttons: buttons }, 5000)
+                tryCompare(island, "height", height)
+                compare(island.y, 20)
+                // Centred in the space it had before there was a line.
+                const item = findChild(island, "alertTitle").parent.parent
+                compare(item.y, 12)
+                compare(item.height, height - 12 - (buttons.length ? 48 : 14))
+            }
         }
 
         function test_job_alert_failed() {

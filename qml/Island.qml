@@ -368,10 +368,48 @@ Item {
     property var alert: null
     function showAlert(a, ms) {
         sliverWidth = L.alertSize(a.kind, barHeight, cornerRadius, a).w * 0.4
+        stopAlertTime()
+        alertTotal = ms
+        alertMs = ms
+        alertLeft = 1
         alert = a
-        alertTimer.interval = ms
-        alertTimer.restart()
+        if (!alertHeld)
+            runAlertTime()
     }
+    // The share of a notification's time that's left, 1 to 0: the line along its top.
+    property real alertLeft: 0
+    property int alertTotal: 1
+    // What was left in ms when the time last started running, and when that was.
+    property int alertMs: 0
+    property double alertSince: 0
+    // A notification waits while the pointer is on it, then goes on from there.
+    readonly property bool alertHeld: hovered && alert !== null && alert.kind === "notification"
+    function runAlertTime() {
+        alertSince = Date.now()
+        alertTimer.interval = alertMs
+        alertTimer.restart()
+        if (alert.kind !== "notification")
+            return
+        alertLine.from = alertMs / alertTotal
+        alertLine.duration = alertMs
+        alertLine.restart()
+    }
+    function stopAlertTime() {
+        // Held to what it was if the clock gets set meanwhile.
+        if (alertTimer.running)
+            alertMs = Math.max(1, Math.min(alertMs, alertMs - (Date.now() - alertSince)))
+        alertTimer.stop()
+        alertLine.stop()
+    }
+    onAlertHeldChanged: {
+        if (alertHeld) {
+            stopAlertTime()
+            alertLeft = alertMs / alertTotal
+        } else if (alert !== null) {
+            runAlertTime()
+        }
+    }
+    onAlertChanged: if (alert === null) stopAlertTime()
     // Opened with Meta+N: the pointer is usually elsewhere, so hover-out only closes it once
     // the pointer has been on the panel (touched).
     property bool openedByKeyboard: false
@@ -415,8 +453,14 @@ Item {
     }
     Timer {
         id: alertTimer
-        // A notification stays while the pointer is on it.
-        onTriggered: island.hovered && island.alert && island.alert.kind === "notification" ? restart() : island.alert = null
+        onTriggered: island.alert = null
+    }
+    // Only draws the time: the timer closes the alert, on time even if drawing falls behind.
+    NumberAnimation {
+        id: alertLine
+        target: island
+        property: "alertLeft"
+        to: 0
     }
 
     property var micApps: []
@@ -1620,6 +1664,9 @@ Item {
 
     AlertView {
         alert: island.alert
+        timeLeft: island.alertLeft
+        ear: notch.ear
+        topR: notch.topR
         shown: island.mode === "alert"
         onButtonClicked: key => {
             if (island.alert && island.alert.serverId > 0)
