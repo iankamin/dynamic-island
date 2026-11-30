@@ -54,8 +54,8 @@ public:
     // pacman. It only asks for the password. Every other question gets its default answer, which for
     // a conflict is to stop; then it can be run again with the questions.
     static QString upgradeScript(const QString &helper);
-    // The same for AUR packages. Nobody has to have reviewed their build scripts, so it only asks for
-    // the password when it's needed, mostly to install what was built, and doesn't keep it going.
+    // The same for AUR packages. It also gets sudo's permission at the start, so build scripts, which
+    // nobody has to have reviewed, can use it until it times out. It isn't kept going after that.
     static QString aurUpgradeScript(const QString &helper);
     // Opens a terminal for a script. With systemd it starts in a unit of its own, so it can't be
     // closed with the island in the middle of an upgrade. Konsole may move itself to one anyway.

@@ -4,6 +4,7 @@
 #include "dodgewatcher.h"
 #include "fullscreenwatcher.h"
 #include "inputregion.h"
+#include <functional>
 #include <QDBusConnection>
 #include "jobwatcher.h"
 #include "notificationwatcher.h"
@@ -99,6 +100,55 @@ private Q_SLOTS:
         const QVariantMap path = NotificationWatcher::describe(QStringLiteral("x"), QStringLiteral("/tmp/a.png"), QStringLiteral("t"), QString(), {});
         QCOMPARE(path.value(QStringLiteral("icon")).toString(), QStringLiteral("file:///tmp/a.png"));
         QVERIFY(NotificationWatcher::describe(QStringLiteral("x"), QString(), QStringLiteral(" "), QString(), {}).isEmpty());
+    }
+
+    // A call from the portal to its backend; with content, a notification like a chat app's.
+    static DBusMessage *portalCall(const char *member, const char *app, const char *id, bool content)
+    {
+        DBusMessage *m = dbus_message_new_method_call(nullptr, "/org/freedesktop/portal/desktop", "org.freedesktop.impl.portal.Notification", member);
+        DBusMessageIter it, dict;
+        dbus_message_iter_init_append(m, &it);
+        dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, &app);
+        dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, &id);
+        if (!content)
+            return m;
+        const auto entry = [&dict](const char *key, const char *signature, const std::function<void(DBusMessageIter *)> &fill) {
+            DBusMessageIter e, v;
+            dbus_message_iter_open_container(&dict, DBUS_TYPE_DICT_ENTRY, nullptr, &e);
+            dbus_message_iter_append_basic(&e, DBUS_TYPE_STRING, &key);
+            dbus_message_iter_open_container(&e, DBUS_TYPE_VARIANT, signature, &v);
+            fill(&v);
+            dbus_message_iter_close_container(&e, &v);
+            dbus_message_iter_close_container(&dict, &e);
+        };
+        const auto text = [&entry](const char *key, const char *value) {
+            entry(key, "s", [value](DBusMessageIter *v) { dbus_message_iter_append_basic(v, DBUS_TYPE_STRING, &value); });
+        };
+        dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{sv}", &dict);
+        // Buttons first: what can't be read is skipped without losing the rest.
+        entry("buttons", "aa{sv}", [](DBusMessageIter *v) {
+            DBusMessageIter buttons;
+            dbus_message_iter_open_container(v, DBUS_TYPE_ARRAY, "a{sv}", &buttons);
+            dbus_message_iter_close_container(v, &buttons);
+        });
+        text("title", "Rina");
+        entry("icon", "(sv)", [](DBusMessageIter *v) {
+            DBusMessageIter icon, names, list;
+            const char *kind = "themed", *first = "chat-symbolic", *second = "chat";
+            dbus_message_iter_open_container(v, DBUS_TYPE_STRUCT, nullptr, &icon);
+            dbus_message_iter_append_basic(&icon, DBUS_TYPE_STRING, &kind);
+            dbus_message_iter_open_container(&icon, DBUS_TYPE_VARIANT, "as", &names);
+            dbus_message_iter_open_container(&names, DBUS_TYPE_ARRAY, "s", &list);
+            dbus_message_iter_append_basic(&list, DBUS_TYPE_STRING, &first);
+            dbus_message_iter_append_basic(&list, DBUS_TYPE_STRING, &second);
+            dbus_message_iter_close_container(&names, &list);
+            dbus_message_iter_close_container(&icon, &names);
+            dbus_message_iter_close_container(v, &icon);
+        });
+        text("body", "1 < 2 & <b>3</b>");
+        text("priority", "urgent");
+        dbus_message_iter_close_container(&it, &dict);
+        return m;
     }
 
     // A Notify call as Telegram would send it, with the given actions list.
@@ -197,6 +247,75 @@ private Q_SLOTS:
         QCOMPARE(notified.count(), 1);
         dbus_message_unref(reply);
         dbus_message_unref(call);
+    }
+
+    void testPortalNotification()
+    {
+        DBusMessage *add = portalCall("AddNotification", "org.example.NotInstalled", "chat-1", true);
+        NotificationWatcher watcher;
+        QSignalSpy notified(&watcher, &NotificationWatcher::notified);
+        watcher.handlePortal(add);
+        QCOMPARE(notified.count(), 1);
+        QVariantMap n = notified.takeFirst().first().toMap();
+        QCOMPARE(n.value(QStringLiteral("desktopEntry")).toString(), QStringLiteral("org.example.NotInstalled"));
+        // Without a desktop file to name it, the id has to do.
+        QCOMPARE(n.value(QStringLiteral("app")).toString(), QStringLiteral("org.example.NotInstalled"));
+        QCOMPARE(n.value(QStringLiteral("title")).toString(), QStringLiteral("Rina"));
+        // Plain text, not markup.
+        QCOMPARE(n.value(QStringLiteral("body")).toString(), QStringLiteral("1 < 2 & <b>3</b>"));
+        QCOMPARE(n.value(QStringLiteral("icon")).toString(), QStringLiteral("chat-symbolic"));
+        QCOMPARE(n.value(QStringLiteral("urgency")).toInt(), 2);
+        QCOMPARE(n.value(QStringLiteral("replaces")).toInt(), 0);
+        // Its actions can't be run, so it has none.
+        QVERIFY(!n.contains(QStringLiteral("serverId")) && !n.contains(QStringLiteral("buttons")) && !n.contains(QStringLiteral("hasDefault")));
+
+        // The same id again is an update, until it's been removed. Another app's is its own.
+        watcher.handlePortal(add);
+        QCOMPARE(notified.takeFirst().first().toMap().value(QStringLiteral("replaces")).toInt(), 1);
+        DBusMessage *other = portalCall("AddNotification", "org.example.Other", "chat-1", true);
+        watcher.handlePortal(other);
+        QCOMPARE(notified.takeFirst().first().toMap().value(QStringLiteral("replaces")).toInt(), 0);
+        DBusMessage *remove = portalCall("RemoveNotification", "org.example.NotInstalled", "chat-1", false);
+        watcher.handlePortal(remove);
+        QCOMPARE(notified.count(), 0);
+        watcher.handlePortal(add);
+        QCOMPARE(notified.takeFirst().first().toMap().value(QStringLiteral("replaces")).toInt(), 0);
+
+        for (DBusMessage *message : {add, other, remove})
+            dbus_message_unref(message);
+    }
+
+    void testPortalNotificationOnlyCountsForPlasma()
+    {
+        NotificationWatcher watcher;
+        QSignalSpy notified(&watcher, &NotificationWatcher::notified);
+        // Another backend passes it on with Notify, which is shown instead.
+        DBusMessage *other = portalCall("AddNotification", "org.example.App", "1", true);
+        dbus_message_set_destination(other, "org.freedesktop.impl.portal.desktop.kde");
+        watcher.handle(other);
+        dbus_message_set_destination(other, ":1.4294967295");
+        watcher.handle(other);
+        dbus_message_set_destination(other, nullptr);
+        watcher.handle(other);
+        QCOMPARE(notified.count(), 0);
+        dbus_message_set_destination(other, "org.freedesktop.impl.portal.desktop.plasmanotify");
+        watcher.handle(other);
+        QCOMPARE(notified.count(), 1);
+        dbus_message_unref(other);
+    }
+
+    void testDescribePortal()
+    {
+        const auto describe = [](const QVariantMap &n) { return NotificationWatcher::describePortal(QStringLiteral("org.example.App"), QStringLiteral("Example"), n); };
+        const QVariantMap n = describe({{QStringLiteral("title"), QStringLiteral("t")}, {QStringLiteral("body"), QStringLiteral("plain")},
+                                        {QStringLiteral("markup-body"), QStringLiteral("<b>bold</b> text")}, {QStringLiteral("priority"), QStringLiteral("low")}});
+        QCOMPARE(n.value(QStringLiteral("app")).toString(), QStringLiteral("Example"));
+        QCOMPARE(n.value(QStringLiteral("body")).toString(), QStringLiteral("bold text"));
+        QCOMPARE(n.value(QStringLiteral("urgency")).toInt(), 0);
+        // Without an icon of its own, the app's.
+        QCOMPARE(n.value(QStringLiteral("icon")).toString(), QStringLiteral("org.example.App"));
+        QCOMPARE(describe({{QStringLiteral("title"), QStringLiteral("t")}, {QStringLiteral("priority"), QStringLiteral("high")}}).value(QStringLiteral("urgency")).toInt(), 1);
+        QVERIFY(describe({}).isEmpty());
     }
 
     void testNotifyReplaces()
@@ -547,17 +666,17 @@ private Q_SLOTS:
     void testUpgradeScripts()
     {
         const QString yay = UpdatesWatcher::upgradeScript(QStringLiteral("yay"));
-        QVERIFY(yay.startsWith(QStringLiteral("if ! yay -Syu --repo --sudoloop --noconfirm; then\n")));
+        QVERIFY(yay.startsWith(QStringLiteral("if ! { sudo -k && sudo -v && yay -Syu --repo --sudoloop --noconfirm; }; then\n")));
         // Only Enter runs it again, and then it asks.
-        QVERIFY(yay.contains(QStringLiteral(" &&\n        { yay -Syu --repo || read ")));
+        QVERIFY(yay.contains(QStringLiteral(" &&\n        { sudo -k && sudo -v && yay -Syu --repo || read ")));
         const QString pacman = UpdatesWatcher::upgradeScript(QString());
-        QVERIFY(pacman.startsWith(QStringLiteral("if ! sudo pacman -Syu --noconfirm; then\n")));
-        QVERIFY(pacman.contains(QStringLiteral(" &&\n        { sudo pacman -Syu || read ")));
+        QVERIFY(pacman.startsWith(QStringLiteral("if ! { sudo -k && sudo -v && sudo pacman -Syu --noconfirm; }; then\n")));
+        QVERIFY(pacman.contains(QStringLiteral(" &&\n        { sudo -k && sudo -v && sudo pacman -Syu || read ")));
 
-        // AUR build scripts can't use a password from before, or one that's kept going.
+        // It's asked for at the start here too, but not kept going for the build scripts.
         const QString aur = UpdatesWatcher::aurUpgradeScript(QStringLiteral("paru"));
-        QVERIFY(aur.startsWith(QStringLiteral("sudo -k\nif ! paru -Sua --noconfirm; then\n")));
-        QVERIFY(aur.contains(QStringLiteral(" &&\n        { paru -Sua || read ")));
+        QVERIFY(aur.startsWith(QStringLiteral("if ! { sudo -k && sudo -v && paru -Sua --noconfirm; }; then\n")));
+        QVERIFY(aur.contains(QStringLiteral(" &&\n        { sudo -k && sudo -v && paru -Sua || read ")));
         QVERIFY(!aur.contains(QStringLiteral("sudoloop")));
 
         // Konsole and systemd-run would fill in variables, and nothing forces a conflict.

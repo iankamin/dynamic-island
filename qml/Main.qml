@@ -113,9 +113,18 @@ Window {
             if (!prefs.show.notifications)
                 return
             PlasmaSettings.hidePopupsFor(n.desktopEntry)
+            newAppsTimer.restart()
             if (!island.open && !SystemStatus.dndActive(fullScreen.active))
                 root.alert(Object.assign({ kind: "notification" }, n), 5000)
         }
+    }
+
+    // Plasma can list an app under another id than the notification's, or find it without one. A
+    // moment later it's in Plasma's list, so its popups can be turned off too.
+    Timer {
+        id: newAppsTimer
+        interval: 1000
+        onTriggered: if (prefs.show.notifications) PlasmaSettings.setPopupsEnabled(false)
     }
 
     BluetoothWatcher {

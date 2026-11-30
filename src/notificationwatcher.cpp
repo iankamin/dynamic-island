@@ -1,14 +1,19 @@
 #include "notificationwatcher.h"
 
+#include <KDesktopFile>
 #include <QDBusConnection>
+#include <QDBusConnectionInterface>
 #include <QDBusMessage>
 #include <QDBusPendingCall>
+#include <QDBusReply>
 #include <QProcess>
 #include <QTimer>
 #include <QRegularExpression>
 #include <QSocketNotifier>
+#include <QStandardPaths>
 #include <QTextDocumentFragment>
 #include <dbus/dbus.h>
+#include <iterator>
 
 namespace
 {
@@ -61,6 +66,63 @@ QStringList readStringList(DBusMessageIter *it)
     return list;
 }
 
+constexpr char kPortalInterface[] = "org.freedesktop.impl.portal.Notification";
+
+// Whether a portal call goes to Plasma itself. Other backends pass notifications on with Notify,
+// so counting those too would show them twice. Looked up each time, as Plasma can restart.
+bool goesToPlasma(const char *destination)
+{
+    const QString service = QStringLiteral("org.freedesktop.impl.portal.desktop.plasmanotify");
+    const QString to = QString::fromUtf8(destination ? destination : "");
+    if (to == service)
+        return true;
+    auto *bus = QDBusConnection::sessionBus().interface();
+    if (to.isEmpty() || !bus)
+        return false;
+    const QDBusReply<QString> owner = bus->serviceOwner(service);
+    return owner.isValid() && owner.value() == to;
+}
+
+// A portal notification's texts, and its icon if that's a name. Other icons (pictures) are skipped.
+QVariantMap readPortal(DBusMessageIter *it)
+{
+    QVariantMap out;
+    if (dbus_message_iter_get_arg_type(it) != DBUS_TYPE_ARRAY)
+        return out;
+    DBusMessageIter dict;
+    dbus_message_iter_recurse(it, &dict);
+    for (; dbus_message_iter_get_arg_type(&dict) == DBUS_TYPE_DICT_ENTRY; dbus_message_iter_next(&dict)) {
+        DBusMessageIter entry, value;
+        dbus_message_iter_recurse(&dict, &entry);
+        const QString key = readString(&entry);
+        if (dbus_message_iter_get_arg_type(&entry) != DBUS_TYPE_VARIANT)
+            continue;
+        dbus_message_iter_recurse(&entry, &value);
+        if (dbus_message_iter_get_arg_type(&value) == DBUS_TYPE_STRING) {
+            out.insert(key, readString(&value));
+        } else if (key == QLatin1String("icon") && dbus_message_iter_get_arg_type(&value) == DBUS_TYPE_STRUCT) {
+            // ("themed", <["name", "fallback", ...]>)
+            DBusMessageIter icon, names;
+            dbus_message_iter_recurse(&value, &icon);
+            if (readString(&icon) != QLatin1String("themed") || dbus_message_iter_get_arg_type(&icon) != DBUS_TYPE_VARIANT)
+                continue;
+            dbus_message_iter_recurse(&icon, &names);
+            out.insert(key, readStringList(&names).value(0));
+        }
+    }
+    return out;
+}
+
+// The portal only gives an app's id; its name is in its desktop file.
+QString appName(const QString &appId)
+{
+    if (appId.isEmpty() || appId.contains(QLatin1Char('/')))
+        return appId;
+    const QString file = QStandardPaths::locate(QStandardPaths::ApplicationsLocation, appId + QStringLiteral(".desktop"));
+    const QString name = file.isEmpty() ? QString() : KDesktopFile(file).readName();
+    return name.isEmpty() ? appId : name;
+}
+
 // How long a notification with actions waits for Plasma's reply before it shows without buttons.
 constexpr int kReplyWaitMs = 300;
 
@@ -82,10 +144,11 @@ NotificationWatcher::NotificationWatcher(QObject *parent)
     DBusMessage *become = dbus_message_new_method_call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.Monitoring", "BecomeMonitor");
     // Plasma's replies to Notify carry the id that its actions are invoked by.
     const char *ruleList[] = {"type='method_call',interface='org.freedesktop.Notifications',member='Notify'",
-                              "type='method_return',sender='org.freedesktop.Notifications'"};
+                              "type='method_return',sender='org.freedesktop.Notifications'",
+                              "type='method_call',interface='org.freedesktop.impl.portal.Notification'"};
     const char **rules = ruleList;
     dbus_uint32_t flags = 0;
-    dbus_message_append_args(become, DBUS_TYPE_ARRAY, DBUS_TYPE_STRING, &rules, 2, DBUS_TYPE_UINT32, &flags, DBUS_TYPE_INVALID);
+    dbus_message_append_args(become, DBUS_TYPE_ARRAY, DBUS_TYPE_STRING, &rules, int(std::size(ruleList)), DBUS_TYPE_UINT32, &flags, DBUS_TYPE_INVALID);
     DBusMessage *reply = dbus_connection_send_with_reply_and_block(m_conn, become, 2000, &err);
     dbus_message_unref(become);
     if (!reply) {
@@ -144,6 +207,11 @@ void NotificationWatcher::handle(DBusMessage *message)
         flushPending(key);
         return;
     }
+    if (dbus_message_has_interface(message, kPortalInterface)) {
+        if (goesToPlasma(dbus_message_get_destination(message)))
+            handlePortal(message);
+        return;
+    }
     if (!dbus_message_is_method_call(message, "org.freedesktop.Notifications", "Notify"))
         return;
     DBusMessageIter it;
@@ -175,6 +243,26 @@ void NotificationWatcher::handle(DBusMessage *message)
     const QString key = QString::fromUtf8(from ? from : "") + QLatin1Char(' ') + QString::number(dbus_message_get_serial(message));
     m_pending.insert(key, n);
     QTimer::singleShot(kReplyWaitMs, this, [this, key] { flushPending(key); });
+}
+
+void NotificationWatcher::handlePortal(DBusMessage *message)
+{
+    const bool add = dbus_message_is_method_call(message, kPortalInterface, "AddNotification");
+    DBusMessageIter it;
+    if ((!add && !dbus_message_is_method_call(message, kPortalInterface, "RemoveNotification")) || !dbus_message_iter_init(message, &it))
+        return;
+    const QString appId = readString(&it);
+    const QString key = appId + QLatin1Char(' ') + readString(&it);
+    if (!add) {
+        m_portalIds.remove(key);
+        return;
+    }
+    QVariantMap n = describePortal(appId, appName(appId), readPortal(&it));
+    if (n.isEmpty())
+        return;
+    n.insert(QStringLiteral("replaces"), m_portalIds.contains(key) ? 1 : 0);
+    m_portalIds.insert(key);
+    Q_EMIT notified(n);
 }
 
 void NotificationWatcher::flushPending(const QString &key)
@@ -211,6 +299,17 @@ void NotificationWatcher::invokeAction(uint serverId, const QString &key)
                                                QStringLiteral("org.kde.NotificationManager"), QStringLiteral("InvokeAction"));
     call << serverId << key;
     QDBusConnection::sessionBus().asyncCall(call);
+}
+
+QVariantMap NotificationWatcher::describePortal(const QString &appId, const QString &appName, const QVariantMap &notification)
+{
+    auto text = [&notification](const char *key) { return notification.value(QLatin1String(key)).toString(); };
+    // Unlike Notify's, body is plain text: a "<" in it isn't markup.
+    const QString markup = text("markup-body");
+    const QString priority = text("priority");
+    const int urgency = priority == QLatin1String("urgent") ? 2 : priority == QLatin1String("low") ? 0 : 1;
+    return describe(appName, text("icon"), text("title"), markup.isEmpty() ? text("body").toHtmlEscaped() : markup,
+                    {{QStringLiteral("desktop-entry"), appId}, {QStringLiteral("urgency"), urgency}});
 }
 
 QVariantMap NotificationWatcher::describe(const QString &appName, const QString &appIcon, const QString &summary, const QString &body, const QVariantMap &hints)

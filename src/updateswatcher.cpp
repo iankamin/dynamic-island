@@ -303,15 +303,17 @@ QString UpdatesWatcher::officialSource(const QString &base, const QString &to)
 
 namespace
 {
-// Runs quiet, which only asks for the password. If it stops, it explains and offers to run ask, the
-// same update with all its questions. No $ in here: both Konsole and systemd-run would fill in variables.
+// Clears sudo's earlier permission and gets a new one before anything else, then runs quiet, which
+// asks nothing more. (As one command, sudo -k -v wouldn't keep the new one.) If any of them stops, it
+// explains and offers to run ask, the same update with all its questions, the same way. The braces
+// keep "!" for all of them. No $ in here: both Konsole and systemd-run would fill in variables.
 QString quietScript(const QString &quiet, const QString &ask, const QString &advice)
 {
-    return QStringLiteral(R"(if ! %1; then
+    return QStringLiteral(R"(if ! { sudo -k && sudo -v && %1; }; then
     echo
     echo "The update stopped. No conflict was forced. %3"
     read -rp "Press Enter to run it again with questions, or close this window. " &&
-        { %2 || read -rp "It stopped again. Press Enter to close this window. "; }
+        { sudo -k && sudo -v && %2 || read -rp "It stopped again. Press Enter to close this window. "; }
 fi)").arg(quiet, ask, advice);
 }
 }
@@ -319,7 +321,7 @@ fi)").arg(quiet, ask, advice);
 QString UpdatesWatcher::upgradeScript(const QString &helper)
 {
     const QString ask = helper.isEmpty() ? QStringLiteral("sudo pacman -Syu") : helper + QStringLiteral(" -Syu --repo");
-    // --sudoloop asks for the password at the start and keeps it from timing out.
+    // --sudoloop keeps sudo's permission from timing out.
     return quietScript(ask + (helper.isEmpty() ? QStringLiteral(" --noconfirm") : QStringLiteral(" --sudoloop --noconfirm")), ask,
                        QStringLiteral("Check the messages above and https://archlinux.org/news, and don't install anything else until a full update has worked."));
 }
@@ -327,8 +329,8 @@ QString UpdatesWatcher::upgradeScript(const QString &helper)
 QString UpdatesWatcher::aurUpgradeScript(const QString &helper)
 {
     const QString ask = helper + QStringLiteral(" -Sua");
-    // No --sudoloop, and sudo -k forgets a password entered before: build scripts could use it.
-    return QStringLiteral("sudo -k\n") + quietScript(ask + QStringLiteral(" --noconfirm"), ask, QStringLiteral("Check the messages above."));
+    // No --sudoloop: build scripts can use sudo's permission while it lasts, so it isn't kept going.
+    return quietScript(ask + QStringLiteral(" --noconfirm"), ask, QStringLiteral("Check the messages above."));
 }
 
 QStringList UpdatesWatcher::terminalCommand(const QString &script, bool systemd)
