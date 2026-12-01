@@ -74,6 +74,7 @@ Window {
         calendar: calendarSource
         appConfig: AppConfig
         updater: islandUpdater
+        terminals: terminals
         hostService: hostService
         hostState: root.hostState
         blur: blurSettings
@@ -82,6 +83,7 @@ Window {
             settingsWindow.close()
             island.startTour()
         }
+        onQuitRequested: Qt.quit()
     }
 
     MprisPlayers { id: mpris }
@@ -393,6 +395,17 @@ Window {
 
     IslandUpdater {
         id: islandUpdater
+    }
+
+    Terminals { id: terminals }
+    // Updates open in a terminal. Without this, nothing would happen when there isn't one.
+    function checkOpened(opened) {
+        if (opened)
+            return
+        terminals.refresh()
+        const missing = terminals.installed.length === 0
+        root.alert({ kind: "job", ok: false, title: missing ? L.NO_TERMINAL : "Couldn't open the terminal",
+                     body: missing ? L.INSTALL_TERMINAL : "Choose another in Settings → Behaviour." }, 5000)
     }
 
     UpdatesWatcher {
@@ -711,8 +724,8 @@ Window {
         aurPackages: updatesWatcher.aurPackages
         aurHelper: updatesWatcher.aurHelper
         btDevices: btWatcher.devices
-        onUpgradeRequested: updatesWatcher.upgrade()
-        onAurUpgradeRequested: updatesWatcher.upgradeAur()
+        onUpgradeRequested: root.checkOpened(updatesWatcher.upgrade(prefs.behaviour.terminal))
+        onAurUpgradeRequested: root.checkOpened(updatesWatcher.upgradeAur(prefs.behaviour.terminal))
         idleAnimation: prefs.idle.animation || "builtin:aurora"
         animateOnHoverOnly: prefs.idle.animateOnHoverOnly
         userIdle: SystemStatus.userIdle
@@ -827,6 +840,7 @@ Window {
     }
 
     function showSettings() {
+        terminals.refresh()
         settingsWindow.show()
         settingsWindow.raise()
         settingsWindow.requestActivate()

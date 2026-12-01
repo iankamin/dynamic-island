@@ -35,9 +35,12 @@ public:
     // Gives both names up. The library never gives up the portal's, and Plasma can't claim what's
     // still held here.
     Q_INVOKABLE void release();
-    // Opens a terminal that makes or undoes the switch (data/host-switch.sh), outside the island's
-    // own unit, as it restarts the island. False if there's no script or terminal.
-    Q_INVOKABLE bool openSwitch(bool toIsland);
+    // Opens a terminal (the chosen one, see Terminals::find) that makes or undoes the switch
+    // (data/host-switch.sh), outside the island's own unit, as it restarts the island. False if
+    // there's no script or terminal.
+    Q_INVOKABLE bool openSwitch(bool toIsland, const QString &terminal);
+    // The command openSwitch() runs, given the terminal's path. Empty without one.
+    static QStringList switchCommand(const QString &terminal, const QString &script, bool toIsland, const QString &binary);
     // KDE's notification settings, at the page for an app or service with one of its events open.
     // It's started apart from the island, whose service would take it along when it stops.
     Q_INVOKABLE void openKdeSettings(const QString &desktopEntry = {}, const QString &service = {}, const QString &event = {});

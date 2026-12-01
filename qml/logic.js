@@ -259,6 +259,25 @@ function batteryIcon(percent, charging, profile) {
 }
 
 // The line under Settings → General's update button; the arguments are IslandUpdater's properties.
+var NO_TERMINAL = "No terminal was found."
+var INSTALL_TERMINAL = "Install one, such as Konsole or Alacritty."
+
+// The choices in Settings. installed is Terminals' list; its first is what automatic uses. A chosen
+// one that's gone stays in the list, so it's clear why another opens.
+function terminalChoices(installed, chosen) {
+    const auto = { key: "", label: installed.length ? "Automatic (" + installed[0].label + ")" : "Automatic (none found)" }
+    const gone = chosen && !installed.some(t => t.key === chosen) ? [{ key: chosen, label: chosen + " (not found)" }] : []
+    return [auto].concat(installed, gone)
+}
+
+function terminalText(installed, chosen) {
+    if (!installed.length)
+        return NO_TERMINAL + " " + INSTALL_TERMINAL
+    if (chosen && !installed.some(t => t.key === chosen))
+        return "It wasn't found, so " + installed[0].label + " is used for now."
+    return "For updates, and for switching who hosts notifications. Terminals installed as Flatpaks aren't listed, as updates may not work in them."
+}
+
 function islandUpdateText(supported, state, changes, blocked, version) {
     if (!supported)
         return "This needs Git and the source folder the island was built in."
@@ -266,6 +285,7 @@ function islandUpdateText(supported, state, changes, blocked, version) {
     case "": return "Installed version: " + version
     case "current": return "Up to date (" + version + ")"
     case "failed": return "Couldn't check or start the update. Try again in a moment."
+    case "noTerminal": return NO_TERMINAL + " " + INSTALL_TERMINAL
     case "updating": return "Updating in a terminal. The island restarts when it's done."
     case "available": break
     default: return ""

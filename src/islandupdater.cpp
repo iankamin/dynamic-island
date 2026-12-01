@@ -1,5 +1,6 @@
 #include "islandupdater.h"
 #include "islandversion.h"
+#include "terminals.h"
 
 #include <QFileInfo>
 #include <QStandardPaths>
@@ -56,19 +57,20 @@ void IslandUpdater::check()
     m_proc.start(QStringLiteral("bash"), {m_script, QStringLiteral("check"), m_source, m_commit});
 }
 
-QStringList IslandUpdater::updateCommand(const QString &script, const QString &source, const QString &build, const QString &binary)
+QStringList IslandUpdater::updateCommand(const QString &terminal, const QString &script, const QString &source, const QString &build, const QString &binary)
 {
-    // --hold keeps the window open to read the result.
-    return {QStringLiteral("systemd-run"), QStringLiteral("--user"), QStringLiteral("--collect"), QStringLiteral("--quiet"),
-            QStringLiteral("konsole"), QStringLiteral("--hold"), QStringLiteral("-e"),
-            QStringLiteral("bash"), script, QStringLiteral("apply"), source, build, binary};
+    return Terminals::inUnit(Terminals::command(terminal, Terminals::thenWait({QStringLiteral("bash"), script, QStringLiteral("apply"), source, build, binary})));
 }
 
-void IslandUpdater::update()
+void IslandUpdater::update(const QString &terminal)
 {
     if (m_state != QLatin1String("available") || !m_blocked.isEmpty())
         return;
-    QStringList cmd = updateCommand(m_script, m_source, QStringLiteral(ISLAND_BUILD_DIR), QStringLiteral(ISLAND_BINARY));
-    const QString program = cmd.takeFirst();
-    setState(QProcess::startDetached(program, cmd) ? QStringLiteral("updating") : QStringLiteral("failed"));
+    const QString path = Terminals::find(terminal);
+    if (path.isEmpty()) {
+        setState(QStringLiteral("noTerminal"));
+        return;
+    }
+    const bool started = Terminals::start(updateCommand(path, m_script, m_source, QStringLiteral(ISLAND_BUILD_DIR), QStringLiteral(ISLAND_BINARY)));
+    setState(started ? QStringLiteral("updating") : QStringLiteral("failed"));
 }

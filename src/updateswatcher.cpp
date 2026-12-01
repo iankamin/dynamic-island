@@ -1,4 +1,6 @@
 #include "updateswatcher.h"
+#include "terminals.h"
+
 #include <QFile>
 #include <QFileSystemWatcher>
 #include <QHash>
@@ -99,11 +101,9 @@ QString archTag(QString version)
     return QString::fromLatin1(QUrl::toPercentEncoding(version));
 }
 
-void openTerminal(const QString &script)
+bool openTerminal(const QString &terminal, const QString &script)
 {
-    QStringList cmd = UpdatesWatcher::terminalCommand(script, installed("systemd-run"));
-    const QString program = cmd.takeFirst();
-    QProcess::startDetached(program, cmd);
+    return Terminals::start(UpdatesWatcher::terminalCommand(Terminals::find(terminal), script, installed("systemd-run")));
 }
 }
 
@@ -126,6 +126,26 @@ UpdatesWatcher::UpdatesWatcher(QObject *parent)
             m_settle.start();
     });
 
+    // Flatpak touches this file in each installation after it changes something there, but not when
+    // it only looks for updates.
+    auto *flatpaks = new QFileSystemWatcher(this);
+    const QStringList changed{QStringLiteral("/var/lib/flatpak/.changed"),
+                              QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/flatpak/.changed")};
+    for (const QString &path : changed) {
+        if (QFile::exists(path))
+            flatpaks->addPath(path);
+    }
+    m_flatpakSettle.setSingleShot(true);
+    m_flatpakSettle.setInterval(m_settle.interval());
+    connect(&m_flatpakSettle, &QTimer::timeout, this, &UpdatesWatcher::checkFlatpaks);
+    connect(flatpaks, &QFileSystemWatcher::fileChanged, this, [this, flatpaks](const QString &path) {
+        // If it was replaced, the new one isn't watched yet.
+        if (!flatpaks->files().contains(path) && QFile::exists(path))
+            flatpaks->addPath(path);
+        if (enabled())
+            m_flatpakSettle.start();
+    });
+
     connect(&m_proc, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
         const QByteArray out = m_proc.readAllStandardOutput();
         // Turned off while it ran.
@@ -142,6 +162,20 @@ UpdatesWatcher::UpdatesWatcher(QObject *parent)
     connect(&m_proc, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
         if (e == QProcess::FailedToStart && enabled())
             setOfficial(-1, {});
+    });
+
+    m_flatpakProc.setStandardInputFile(QProcess::nullDevice());
+    m_flatpakProc.setStandardErrorFile(QProcess::nullDevice());
+    connect(&m_flatpakProc, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+        const QByteArray out = m_flatpakProc.readAllStandardOutput();
+        if (!enabled())
+            return;
+        if (const auto list = status == QProcess::NormalExit ? parseFlatpaks(code, out) : std::nullopt)
+            setFlatpaks(int(list->size()), *list);
+        if (m_flatpakAgain) {
+            m_flatpakAgain = false;
+            checkFlatpaks();
+        }
     });
 
     m_aurProc.setStandardInputFile(QProcess::nullDevice());
@@ -170,9 +204,12 @@ void UpdatesWatcher::setEnabled(bool on)
     } else {
         m_timer.stop();
         m_settle.stop();
+        m_flatpakSettle.stop();
         m_again = false;
+        m_flatpakAgain = false;
         m_aurAgain = false;
         setOfficial(-1, {});
+        setFlatpaks(-1, {});
         setAur(-1, {});
     }
     Q_EMIT enabledChanged();
@@ -181,6 +218,7 @@ void UpdatesWatcher::setEnabled(bool on)
 void UpdatesWatcher::check()
 {
     checkRepo();
+    checkFlatpaks();
     checkAur();
 }
 
@@ -190,6 +228,18 @@ void UpdatesWatcher::checkRepo()
         m_proc.start(QStringLiteral("checkupdates"), {});
     else
         m_again = true;
+}
+
+void UpdatesWatcher::checkFlatpaks()
+{
+    if (m_flatpakProc.state() != QProcess::NotRunning) {
+        m_flatpakAgain = true;
+        return;
+    }
+    if (installed("flatpak"))
+        m_flatpakProc.start(QStringLiteral("bash"), {QStringLiteral("-c"), flatpakCheckScript()});
+    else
+        setFlatpaks(0, {});
 }
 
 void UpdatesWatcher::checkAur()
@@ -210,6 +260,13 @@ void UpdatesWatcher::setOfficial(int count, const QVariantList &packages)
 {
     m_count = count;
     m_packages = packages;
+    Q_EMIT countChanged();
+}
+
+void UpdatesWatcher::setFlatpaks(int count, const QVariantList &flatpaks)
+{
+    m_flatpakCount = count;
+    m_flatpaks = flatpaks;
     Q_EMIT countChanged();
 }
 
@@ -245,6 +302,58 @@ QVariantList UpdatesWatcher::parseList(const QByteArray &out)
         list.append(QVariantMap{{QStringLiteral("name"), QString::fromUtf8(parts.at(0))},
                                 {QStringLiteral("from"), QString::fromUtf8(parts.at(1))},
                                 {QStringLiteral("to"), QString::fromUtf8(parts.at(3))}});
+    }
+    return list;
+}
+
+int UpdatesWatcher::total(int official, int flatpaks)
+{
+    const int found = qMax(official, 0) + qMax(flatpaks, 0);
+    return found == 0 && (official < 0 || flatpaks < 0) ? -1 : found;
+}
+
+QString UpdatesWatcher::flatpakCheckScript()
+{
+    return QStringLiteral("flatpak list --all --columns=ref,active,version,name && echo && "
+                          "flatpak remote-ls --updates --all --columns=ref,commit,version,name");
+}
+
+std::optional<QVariantList> UpdatesWatcher::parseFlatpaks(int exitCode, const QByteArray &out)
+{
+    if (exitCode != 0)
+        return std::nullopt;
+    // By ref. The same one can be installed both for the user and for everyone.
+    QMultiHash<QString, QStringList> have;
+    QVariantList list;
+    bool updates = false;
+    for (const QString &line : QString::fromUtf8(out).split(QLatin1Char('\n'))) {
+        if (line.isEmpty()) {
+            updates = true;
+            continue;
+        }
+        const QStringList parts = line.split(QLatin1Char('\t'));
+        if (parts.size() < 4)
+            continue;
+        // Only the updates' refs start with their kind.
+        const bool runtime = parts.at(0).startsWith(QLatin1String("runtime/"));
+        const QString ref = runtime || parts.at(0).startsWith(QLatin1String("app/")) ? parts.at(0).section(QLatin1Char('/'), 1) : parts.at(0);
+        if (!updates) {
+            have.insert(ref, parts);
+            continue;
+        }
+        QStringList old;
+        for (const QStringList &one : have.values(ref)) {
+            if (one.at(1) != parts.at(1))
+                old = one;
+        }
+        // Some have no version, and some are rebuilt without a new one: their commits still differ.
+        const bool versions = !old.value(2).isEmpty() && !parts.at(2).isEmpty() && old.value(2) != parts.at(2);
+        // Several branches of a runtime are often installed, under the same name.
+        const QString name = parts.at(3).isEmpty() ? ref.section(QLatin1Char('/'), 0, 0) : parts.at(3);
+        list.append(QVariantMap{{QStringLiteral("name"), runtime ? name + QLatin1Char(' ') + ref.section(QLatin1Char('/'), -1) : name},
+                                {QStringLiteral("from"), old.value(versions ? 2 : 1)},
+                                {QStringLiteral("to"), parts.at(versions ? 2 : 1)},
+                                {QStringLiteral("flatpak"), true}});
     }
     return list;
 }
@@ -305,15 +414,15 @@ namespace
 {
 // Clears sudo's earlier permission and gets a new one before anything else, then runs quiet, which
 // asks nothing more. (As one command, sudo -k -v wouldn't keep the new one.) If any of them stops, it
-// explains and offers to run ask, the same update with all its questions, the same way. The braces
-// keep "!" for all of them. No $ in here: both Konsole and systemd-run would fill in variables.
+// explains and offers to run ask, the same update with all its questions, the same way. If that stops
+// too, the script fails, so nothing added after it is run. The braces keep "!" for all of them. No $ in here: both Konsole and systemd-run would fill in variables.
 QString quietScript(const QString &quiet, const QString &ask, const QString &advice)
 {
     return QStringLiteral(R"(if ! { sudo -k && sudo -v && %1; }; then
     echo
     echo "The update stopped. No conflict was forced. %3"
     read -rp "Press Enter to run it again with questions, or close this window. " &&
-        { sudo -k && sudo -v && %2 || read -rp "It stopped again. Press Enter to close this window. "; }
+        { sudo -k && sudo -v && %2 || { read -rp "It stopped again. Press Enter to close this window. "; false; }; }
 fi)").arg(quiet, ask, advice);
 }
 }
@@ -326,6 +435,15 @@ QString UpdatesWatcher::upgradeScript(const QString &helper)
                        QStringLiteral("Check the messages above and https://archlinux.org/news, and don't install anything else until a full update has worked."));
 }
 
+QString UpdatesWatcher::officialScript(bool packages, bool flatpaks, const QString &helper)
+{
+    // -y is the default answer to its questions too.
+    const QString flatpak = QStringLiteral(R"({ flatpak update -y || read -rp "Not every Flatpak was updated. Check the messages above, then press Enter to close this window. "; })");
+    if (!flatpaks)
+        return upgradeScript(helper);
+    return packages ? upgradeScript(helper) + QStringLiteral(" && ") + flatpak : flatpak;
+}
+
 QString UpdatesWatcher::aurUpgradeScript(const QString &helper)
 {
     const QString ask = helper + QStringLiteral(" -Sua");
@@ -333,24 +451,21 @@ QString UpdatesWatcher::aurUpgradeScript(const QString &helper)
     return quietScript(ask + QStringLiteral(" --noconfirm"), ask, QStringLiteral("Check the messages above."));
 }
 
-QStringList UpdatesWatcher::terminalCommand(const QString &script, bool systemd)
+QStringList UpdatesWatcher::terminalCommand(const QString &terminal, const QString &script, bool systemd)
 {
-    // --separate: handed over to a Konsole that's already open, it would be part of that one's unit.
-    const QStringList terminal{QStringLiteral("konsole"), QStringLiteral("--separate"), QStringLiteral("-e"),
-                               QStringLiteral("bash"), QStringLiteral("-c"), script};
-    if (!systemd)
-        return terminal;
-    return QStringList{QStringLiteral("systemd-run"), QStringLiteral("--user"), QStringLiteral("--collect"), QStringLiteral("--quiet")} + terminal;
+    const QStringList command = Terminals::command(terminal, {QStringLiteral("bash"), QStringLiteral("-c"), script});
+    return systemd ? Terminals::inUnit(command) : command;
 }
 
-void UpdatesWatcher::upgrade()
+bool UpdatesWatcher::upgrade(const QString &terminal)
 {
-    openTerminal(upgradeScript(aurHelper()));
+    // Only what's listed, so Flatpaks on their own don't ask for sudo's password.
+    return openTerminal(terminal, officialScript(m_count > 0, m_flatpakCount > 0, aurHelper()));
 }
 
-void UpdatesWatcher::upgradeAur()
+bool UpdatesWatcher::upgradeAur(const QString &terminal)
 {
     const QString helper = aurHelper();
-    if (!helper.isEmpty())
-        openTerminal(aurUpgradeScript(helper));
+    // Without one there's no button for this, so it isn't the terminal that's missing.
+    return helper.isEmpty() || openTerminal(terminal, aurUpgradeScript(helper));
 }

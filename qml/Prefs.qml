@@ -11,7 +11,7 @@ QtObject {
         style: { look: "notch", accent: "#0a84ff", coverTint: true, liveBars: true, theme: "dark", translucent: false, color: "", opacity: -1 },
         shape: { height: 32, idleWidth: 180, compactWidth: 260, radius: 12, ears: 8 },
         behaviour: { activityPills: true, cycleSeconds: 6, swipeHoldSeconds: 15, pausedMinutes: 5, openOnHover: false, coverLookup: true, lyrics: true, pillLyrics: true, lyricSourcesOff: [],
-                     closeOnFocusLost: false, plasmaClipboard: true, idleScroll: true, dodgeWindows: false, revealDelay: 300 },
+                     closeOnFocusLost: false, plasmaClipboard: true, idleScroll: true, dodgeWindows: false, revealDelay: 300, terminal: "" },
         weather: { city: "", latitude: 0, longitude: 0, fahrenheit: false },
         quickButtons: { hidden: [] },
         panel: { time: true, date: true },
@@ -67,6 +67,8 @@ QtObject {
         // Hide while a window is behind the island; waiting this long (ms) at the edge above it brings it out.
         property bool dodgeWindows: prefs.defaults.behaviour.dodgeWindows
         property int revealDelay: prefs.defaults.behaviour.revealDelay
+        // What updates and switching who hosts notifications open in, a key from Terminals; "" picks one.
+        property string terminal: prefs.defaults.behaviour.terminal
         property bool coverLookup: prefs.defaults.behaviour.coverLookup
         property bool lyrics: prefs.defaults.behaviour.lyrics
         // The pill shows the line being sung instead of the title.

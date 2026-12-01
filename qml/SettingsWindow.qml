@@ -16,6 +16,9 @@ QQC.ApplicationWindow {
     property var appConfig: null
     // IslandUpdater, to update the island itself. Passed in, like appConfig.
     property var updater: null
+    // Terminals, for the ones to choose from. Passed in, like appConfig.
+    property var terminals: null
+    readonly property var installedTerminals: terminals ? terminals.installed : []
     // HostService, and what Main.qml makes of it. Passed in, like appConfig.
     property var hostService: null
     property string hostState: "off"
@@ -25,6 +28,7 @@ QQC.ApplicationWindow {
     // PlasmaClipboard, to say when Plasma's clipboard history isn't there. Passed in, like appConfig.
     property var plasmaClipboard: null
     signal tourRequested()
+    signal quitRequested()
 
     title: "Dynamic Island settings"
     width: 760
@@ -562,6 +566,23 @@ QQC.ApplicationWindow {
                         opacity: 0.7
                         font: Kirigami.Theme.smallFont
                     }
+                    QQC.ComboBox {
+                        objectName: "terminalPicker"
+                        Kirigami.FormData.label: "Terminal:"
+                        textRole: "label"
+                        valueRole: "key"
+                        model: L.terminalChoices(win.installedTerminals, win.prefs.behaviour.terminal)
+                        currentIndex: Math.max(0, model.findIndex(m => m.key === win.prefs.behaviour.terminal))
+                        onActivated: win.prefs.behaviour.terminal = currentValue
+                    }
+                    QQC.Label {
+                        objectName: "terminalNote"
+                        Layout.maximumWidth: 420
+                        text: L.terminalText(win.installedTerminals, win.prefs.behaviour.terminal)
+                        wrapMode: Text.Wrap
+                        opacity: 0.7
+                        font: Kirigami.Theme.smallFont
+                    }
                 }
             }
             Page {
@@ -584,7 +605,7 @@ QQC.ApplicationWindow {
                             enabled: win.hostService !== null
                             text: win.hosted ? "Let Plasma host them…" : "Let the island host them…"
                             icon.name: "utilities-terminal"
-                            onClicked: hostNote.visible = !win.hostService.openSwitch(!win.hosted)
+                            onClicked: hostNote.visible = !win.hostService.openSwitch(!win.hosted, win.prefs.behaviour.terminal)
                         }
                         QQC.Button {
                             objectName: "hostKdeSettings"
@@ -606,7 +627,7 @@ QQC.ApplicationWindow {
                         id: hostNote
                         visible: false
                         Layout.maximumWidth: 420
-                        text: "This needs Konsole and the source folder the island was built in."
+                        text: "This needs a terminal (Settings → Behaviour) and the source folder the island was built in."
                         wrapMode: Text.Wrap
                         color: Kirigami.Theme.negativeTextColor
                     }
@@ -1236,7 +1257,7 @@ QQC.ApplicationWindow {
                         enabled: win.updater !== null && win.updater.supported && step !== "checking"
                         text: step === "checking" ? "Checking…" : ready ? "Update now" : "Check for updates"
                         icon.name: ready ? "system-software-update" : "view-refresh"
-                        onClicked: ready ? win.updater.update() : win.updater.check()
+                        onClicked: ready ? win.updater.update(win.prefs.behaviour.terminal) : win.updater.check()
                     }
                     QQC.Label {
                         objectName: "islandUpdateStatus"
@@ -1262,6 +1283,23 @@ QQC.ApplicationWindow {
                     }
                     QQC.Label {
                         text: "Your calendars and animation file are kept."
+                        opacity: 0.7
+                        font: Kirigami.Theme.smallFont
+                    }
+                    QQC.Button {
+                        objectName: "quitIsland"
+                        // Its service would start it again, and nothing else would show notifications.
+                        enabled: !win.hosted
+                        text: "Quit Dynamic Island"
+                        icon.name: "application-exit"
+                        onClicked: win.quitRequested()
+                    }
+                    QQC.Label {
+                        objectName: "quitNote"
+                        Layout.maximumWidth: 360
+                        text: win.hosted ? "It can't quit while it hosts notifications. Let Plasma host them first (Alerts)."
+                                         : "To open it again, use the app menu."
+                        wrapMode: Text.Wrap
                         opacity: 0.7
                         font: Kirigami.Theme.smallFont
                     }

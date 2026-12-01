@@ -2,8 +2,8 @@ import QtQuick
 import QtQuick.Controls as QQC
 import "logic.js" as L
 
-// The packages waiting for an update (UpdatesWatcher): official ones on the left, AUR ones on the
-// right. Each side's button updates only that side, in a terminal.
+// The packages waiting for an update (UpdatesWatcher): official ones and Flatpaks on the left, AUR
+// ones on the right. Each side's button updates only that side, in a terminal.
 Item {
     id: tab
 
@@ -48,6 +48,7 @@ Item {
         status: L.updatesText(tab.count)
         button: "Update now"
         toolTip: "Opens a terminal that only asks for your password, unless the update stops"
+                 + (tab.packages.some(p => p.flatpak) ? ".\nFlatpaks come last, and get any new permissions they need without asking." : "")
         diffTip: "What changed in how Arch builds it, on Arch's GitLab"
         judge: L.srcinfoChecksums
         skipsTip: "Arch doesn't check the checksum of something it's built from.\nBy default, pacman still checks the finished package's signature."
@@ -183,12 +184,13 @@ Item {
                     anchors.right: parent.right
                     anchors.rightMargin: 10
                     anchors.baseline: nameText.baseline
-                    text: L.checksumText(row.checksums)
+                    // Flatpaks have no build file to check, so there's room to say what they are.
+                    text: row.modelData.flatpak ? "Flatpak" : L.checksumText(row.checksums)
                     color: row.checksums === "skips" ? "#ff3b30" : palette.placeholderText
                     font.pixelSize: 11
                     font.weight: row.checksums === "skips" ? Font.Bold : Font.Normal
                     HoverHandler { id: checksumHover }
-                    QQC.ToolTip.visible: checksumHover.hovered && row.checksums !== "checking"
+                    QQC.ToolTip.visible: checksumHover.hovered && row.checksums !== "" && row.checksums !== "checking"
                     QQC.ToolTip.text: row.checksums === "skips" ? side.skipsTip : "Its build file couldn't be read, so this isn't known. Check it yourself."
                     QQC.ToolTip.delay: 500
                 }

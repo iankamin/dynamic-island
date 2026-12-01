@@ -2454,6 +2454,23 @@ Item {
             compare(island.open, false)
         }
 
+        function test_updates_tab_labels_flatpaks() {
+            const { island } = make(null)
+            island.updates = 2
+            island.updatePackages = [{ name: "linux", from: "6.1-1", to: "6.2-1" }, { name: "Zen", from: "1.24", to: "1.25", flatpak: true }]
+            island.requestedTab = "updates"
+            island.open = true
+            tryVerify(() => findChild(island, "updatesChecksum1") !== null)
+            compare(findChild(island, "updatesStatus").text, "2 updates")
+            compare(findChild(island, "updatesChecksum0").visible, false)
+            tryCompare(findChild(island, "updatesChecksum1"), "visible", true)
+            compare(findChild(island, "updatesChecksum1").text, "Flatpak")
+            compare(findChild(island, "updatesLink1").visible, false)
+            verify(findChild(island, "updatesUpgrade").toolTip.includes("Flatpaks"))
+            island.updatePackages = [{ name: "linux", from: "6.1-1", to: "6.2-1" }]
+            verify(!findChild(island, "updatesUpgrade").toolTip.includes("Flatpaks"))
+        }
+
         function test_updates_tab_keeps_the_aur_apart() {
             const { island } = make(null)
             island.updates = 0

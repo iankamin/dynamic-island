@@ -1028,9 +1028,23 @@ TestCase {
         compare(t("current"), "Up to date (abc1234)")
         verify(t("failed").startsWith("Couldn't"))
         verify(t("updating").includes("terminal"))
+        verify(t("noTerminal").startsWith("No terminal was found."))
         compare(t("available", ["One"]), "1 new change:\n• One")
         compare(t("available", ["1", "2", "3", "4", "5", "6", "7"]), "7 new changes:\n• 1\n• 2\n• 3\n• 4\n• 5\nand 2 more")
         verify(t("available", ["One"], "changes").endsWith("commit or stash the changes in the source folder, then check again."))
+    }
+
+    function test_terminal_choices() {
+        const both = [{ key: "alacritty", label: "Alacritty" }, { key: "foot", label: "foot" }]
+        const labels = (installed, chosen) => L.terminalChoices(installed, chosen).map(c => c.label)
+        compare(labels(both, ""), ["Automatic (Alacritty)", "Alacritty", "foot"])
+        compare(labels(both, "foot"), ["Automatic (Alacritty)", "Alacritty", "foot"])
+        compare(labels(both, "konsole"), ["Automatic (Alacritty)", "Alacritty", "foot", "konsole (not found)"])
+        compare(L.terminalChoices(both, "konsole")[3].key, "konsole")
+        compare(labels([], ""), ["Automatic (none found)"])
+        verify(L.terminalText(both, "foot").startsWith("For updates"))
+        verify(L.terminalText(both, "konsole").includes("Alacritty is used"))
+        verify(L.terminalText([], "konsole").startsWith("No terminal was found."))
     }
 
     function test_battery_tooltip() {

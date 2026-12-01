@@ -126,7 +126,7 @@ private Q_SLOTS:
         QCOMPARE(u.state(), QStringLiteral("available"));
         QCOMPARE(u.blocked(), QStringLiteral("changes"));
         // Nothing starts while it's blocked.
-        u.update();
+        u.update(QString());
         QCOMPARE(u.state(), QStringLiteral("available"));
 
         git("source", {QStringLiteral("checkout"), QStringLiteral("-q"), QStringLiteral("file")});
@@ -189,11 +189,29 @@ private Q_SLOTS:
 
     void testTerminalRunsOutsideTheIslandsUnit()
     {
-        const auto cmd = IslandUpdater::updateCommand(QStringLiteral("s"), QStringLiteral("a b"), QStringLiteral("c"), QStringLiteral("d"));
+        const auto command = [](const QString &terminal) {
+            return IslandUpdater::updateCommand(terminal, QStringLiteral("s"), QStringLiteral("a b"), QStringLiteral("c"), QStringLiteral("d"));
+        };
+        const auto cmd = command(QStringLiteral("/usr/bin/alacritty"));
         QCOMPARE(cmd.first(), QStringLiteral("systemd-run"));
         QVERIFY(!cmd.contains(QStringLiteral("--scope")));
-        QCOMPARE(cmd.mid(cmd.indexOf(QStringLiteral("bash"))),
-                 (QStringList{QStringLiteral("bash"), QStringLiteral("s"), QStringLiteral("apply"), QStringLiteral("a b"), QStringLiteral("c"), QStringLiteral("d")}));
+        QCOMPARE(cmd.mid(cmd.indexOf(QStringLiteral("/usr/bin/alacritty")), 4),
+                 (QStringList{QStringLiteral("/usr/bin/alacritty"), QStringLiteral("-e"), QStringLiteral("bash"), QStringLiteral("-c")}));
+        QVERIFY(cmd.last().startsWith(QStringLiteral("'bash' 's' 'apply' 'a b' 'c' 'd'; ")));
+        QVERIFY(command(QString()).isEmpty());
+    }
+
+    void testNoTerminal()
+    {
+        push(QStringLiteral("Second"));
+        IslandUpdater u(path("source"), m_script, m_built);
+        check(u);
+        QCOMPARE(u.state(), QStringLiteral("available"));
+        const QByteArray before = qgetenv("PATH");
+        qputenv("PATH", m_dir->path().toLocal8Bit());
+        u.update(QStringLiteral("konsole"));
+        qputenv("PATH", before);
+        QCOMPARE(u.state(), QStringLiteral("noTerminal"));
     }
 };
 

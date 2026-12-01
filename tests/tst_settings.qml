@@ -68,12 +68,13 @@ TestCase {
             property string version: "abc1234"
             property var calls: []
             function check() { calls = calls.concat("check") }
-            function update() { calls = calls.concat("update") }
+            property string terminal: "none"
+            function update(chosen) { calls = calls.concat("update"); terminal = chosen }
         }
     }
 
     function test_island_update_button() {
-        const { win } = make()
+        const { prefs, win } = make()
         const button = findChild(win.contentItem, "islandUpdate")
         const status = findChild(win.contentItem, "islandUpdateStatus")
         compare(button.enabled, false)
@@ -91,8 +92,11 @@ TestCase {
         compare(button.enabled, true)
         compare(button.text, "Update now")
         verify(status.text.includes("A new thing"))
+        prefs.behaviour.terminal = "foot"
         button.clicked()
         compare(updater.calls, ["check", "update"])
+        compare(updater.terminal, "foot")
+        prefs.behaviour.terminal = ""
         // While something stops the update, the button checks again instead.
         updater.blocked = "changes"
         compare(button.text, "Check for updates")
@@ -138,7 +142,8 @@ TestCase {
         QtObject {
             property var calls: []
             property bool works: true
-            function openSwitch(toIsland) { calls = calls.concat(toIsland ? "to the island" : "to Plasma"); return works }
+            property string terminal: "none"
+            function openSwitch(toIsland, chosen) { terminal = chosen; calls = calls.concat(toIsland ? "to the island" : "to Plasma"); return works }
             function openKdeSettings() { calls = calls.concat("settings") }
         }
     }
@@ -194,6 +199,7 @@ TestCase {
             compare(find(name).visible, true, name)
         button.clicked()
         compare(service.calls, ["to the island"])
+        compare(service.terminal, prefs.behaviour.terminal)
         // It only opens the terminal: nothing changes here until that's done.
         compare(prefs.host.enabled, false)
         find("hostKdeSettings").clicked()
@@ -244,6 +250,69 @@ TestCase {
         compare(find("clipboardMissing").visible, false)
         mouseClick(find("clipboardPlasma"))
         compare(prefs.behaviour.plasmaClipboard, true)
+    }
+
+    Component {
+        id: terminalsComp
+        QtObject { property var installed: [{ key: "alacritty", label: "Alacritty" }, { key: "foot", label: "foot" }] }
+    }
+
+    function test_terminal_choice() {
+        const { prefs, win } = make()
+        prefs.behaviour.terminal = ""
+        win.page = 1
+        waitForRendering(win.contentItem)
+        const picker = findChild(win.contentItem, "terminalPicker"), note = findChild(win.contentItem, "terminalNote")
+        compare(picker.displayText, "Automatic (none found)")
+        verify(note.text.startsWith("No terminal was found."))
+        const terminals = createTemporaryObject(terminalsComp, tc)
+        win.terminals = terminals
+        compare(picker.displayText, "Automatic (Alacritty)")
+
+        // With the keyboard, as someone would.
+        picker.forceActiveFocus()
+        keyClick(Qt.Key_Down)
+        keyClick(Qt.Key_Down)
+        compare(prefs.behaviour.terminal, "foot")
+        compare(picker.displayText, "foot")
+
+        // It's removed: the choice is kept and shown, and comes back with it.
+        const all = terminals.installed
+        terminals.installed = all.slice(0, 1)
+        compare(prefs.behaviour.terminal, "foot")
+        compare(picker.displayText, "foot (not found)")
+        verify(note.text.includes("Alacritty is used"))
+        terminals.installed = all
+        compare(picker.displayText, "foot")
+        // Another one instead: the missing one leaves the list.
+        terminals.installed = all.slice(0, 1)
+        keyClick(Qt.Key_Up)
+        compare(prefs.behaviour.terminal, "alacritty")
+        compare(picker.displayText, "Alacritty")
+        compare(picker.count, 2)
+        prefs.reset()
+        compare(prefs.behaviour.terminal, "")
+        compare(picker.displayText, "Automatic (Alacritty)")
+    }
+
+    function test_quit_button() {
+        const { prefs, win } = make()
+        win.page = 8
+        waitForRendering(win.contentItem)
+        const button = findChild(win.contentItem, "quitIsland"), note = findChild(win.contentItem, "quitNote")
+        let quits = 0
+        win.quitRequested.connect(() => ++quits)
+        compare(button.enabled, true)
+        verify(note.text.includes("app menu"))
+        mouseClick(button)
+        compare(quits, 1)
+        // As a service it would start again.
+        prefs.host.enabled = true
+        compare(button.enabled, false)
+        verify(note.text.includes("Let Plasma host them first"))
+        mouseClick(button)
+        compare(quits, 1)
+        prefs.host.enabled = false
     }
 
     function test_hide_and_scroll_choices() {
