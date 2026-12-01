@@ -245,6 +245,38 @@ TestCase {
         compare(source.hasCover, true)
     }
 
+    // As in Main.qml: the setting is a binding, and what shows the cover is on either side of it. One
+    // of them can be worked out first, which then works out the setting as well.
+    Component {
+        id: boundComp
+        Item {
+            property alias source: playing
+            property alias on: flags.on
+            readonly property string shown: after.url
+            QtObject { property string url: playing.artUrl; property bool missing: !playing.hasCover }
+            PlayerSource {
+                id: playing
+                coverLookup: flags.on
+            }
+            QtObject { id: after; property string url: flags.on ? playing.artUrl : ""; property bool missing: !playing.hasCover }
+            QtObject { id: flags; property bool on: true }
+        }
+    }
+    function test_setting_that_comes_late_makes_no_loop() {
+        failOnWarning(/[Bb]inding loop/)
+        const root = createTemporaryObject(boundComp, tc)
+        compare(root.shown, "")
+        root.source.players = [makeFake({ identity: "Zen" })]
+        wait(20)
+        root.source.setSite("Zen", "Evaluasi", "www.youtube.com", "https://i.ytimg.com/vi/aB3_-xyz789/mqdefault.jpg")
+        verify(root.shown !== "")
+        root.on = false
+        tryCompare(root, "shown", "")
+        root.on = true
+        tryVerify(() => root.shown !== "")
+        wait(20)
+    }
+
     function test_thumbnail_goes_with_the_setting() {
         const source = lookupSource([])
         source.lookupDelayMs = 1000

@@ -89,7 +89,9 @@ QtObject {
         xhr.open("GET", url)
         xhr.send()
     }
-    onCoverLookupChanged: updateArt()
+    // Deferred, like the ones below: the setting can be worked out along with artUrl, and changing the
+    // cover then makes a binding loop.
+    onCoverLookupChanged: Qt.callLater(updateArt)
 
     property Timer lookupTimer: Timer {
         interval: source.lookupDelayMs
