@@ -15,6 +15,7 @@ Item {
     property var choices: []
     signal picked(var p)
     property string artUrl: ""
+    property string siteIcon: ""
     property color tint: palette.brightText
     property bool coverHidden: false
     // LyricsSource; the lyrics button only shows when it's on.
@@ -26,7 +27,10 @@ Item {
     Component.onDestruction: if (lyrics) lyrics.wanted = false
     property color accentTint: palette.accent
     readonly property bool playing: player !== null && player.playbackStatus === L.Status.Playing
-    readonly property string appIcon: player ? player.iconName || player.desktopEntry || "" : ""
+    // Browsers don't know it until the page says. Without it there's nowhere to seek to, and the
+    // time is only a guess, so neither is offered (as on MusicCard).
+    readonly property bool hasLength: player !== null && player.length > 0
+    readonly property string appIcon: L.playerIcon(player, siteIcon)
     readonly property color dim: Qt.rgba(palette.windowText.r, palette.windowText.g, palette.windowText.b, 0.62)
 
     implicitHeight: 330
@@ -270,9 +274,9 @@ Item {
             width: parent.width
             fill: music.tint
             trackColor: Qt.rgba(palette.windowText.r, palette.windowText.g, palette.windowText.b, 0.14)
-            enabled: music.player !== null && music.player.canSeek
+            enabled: music.hasLength && music.player.canSeek
             dimmed: !enabled
-            value: music.player && music.player.length > 0 ? (music.clock ? music.clock.value : 0) / music.player.length : 0
+            value: music.hasLength ? (music.clock ? music.clock.value : 0) / music.player.length : 0
             onMoved: v => {
                 music.player.position = Math.round(v * music.player.length)
                 if (music.clock)
@@ -283,11 +287,15 @@ Item {
             width: parent.width
             height: 16
             Text {
+                objectName: "progressTime"
+                visible: music.hasLength
                 text: music.player ? L.formatTime(music.clock ? music.clock.value : 0) : ""
                 color: music.dim
                 font.pixelSize: 11
             }
             Text {
+                objectName: "progressLength"
+                visible: music.hasLength
                 anchors.right: parent.right
                 text: music.player ? L.formatTime(music.player.length) : ""
                 color: music.dim

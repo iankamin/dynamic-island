@@ -7,6 +7,7 @@
 #include <QDBusServiceWatcher>
 #include <QFile>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QStandardPaths>
 
 namespace
@@ -98,7 +99,26 @@ bool HostService::openSwitch(bool toIsland)
                                     toIsland ? QStringLiteral("enable") : QStringLiteral("disable"), QStringLiteral(ISLAND_BINARY)});
 }
 
-void HostService::openKdeSettings()
+QStringList HostService::kdeSettingsArguments(const QString &desktopEntry, const QString &service, const QString &event)
 {
-    QProcess::startDetached(QStringLiteral("systemsettings"), {QStringLiteral("kcm_notifications")});
+    static const QRegularExpression plain(QStringLiteral("^[A-Za-z0-9_@+][A-Za-z0-9_@+.:-]*$"));
+    QStringList page;
+    const auto add = [&page](const QString &option, const QString &value) {
+        if (plain.match(value).hasMatch())
+            page << option << value;
+    };
+    add(QStringLiteral("--desktop-entry"), desktopEntry);
+    add(QStringLiteral("--notifyrc"), service);
+    add(QStringLiteral("--event-id"), event);
+    QStringList arguments{QStringLiteral("kcm_notifications")};
+    if (!page.isEmpty())
+        arguments << QStringLiteral("--args") << page.join(QLatin1Char(' '));
+    return arguments;
+}
+
+void HostService::openKdeSettings(const QString &desktopEntry, const QString &service, const QString &event)
+{
+    QProcess::startDetached(QStringLiteral("systemd-run"),
+                            QStringList{QStringLiteral("--user"), QStringLiteral("--collect"), QStringLiteral("--quiet"), QStringLiteral("systemsettings")}
+                                + kdeSettingsArguments(desktopEntry, service, event));
 }

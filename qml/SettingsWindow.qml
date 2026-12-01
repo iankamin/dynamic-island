@@ -438,7 +438,7 @@ QQC.ApplicationWindow {
                     }
                     QQC.CheckBox {
                         Kirigami.FormData.label: "Missing song covers:"
-                        text: "Look up on iTunes (sends the artist and title to Apple)"
+                        text: "Look up on iTunes (sends the artist and title to Apple), use a YouTube video's thumbnail, or the website's icon"
                         checked: win.prefs.behaviour.coverLookup
                         onToggled: win.prefs.behaviour.coverLookup = checked
                     }

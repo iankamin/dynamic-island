@@ -9,6 +9,7 @@ Column {
     property LivePosition clock: null
     readonly property real position: clock ? clock.value : 0
     property string artUrl: ""
+    property string siteIcon: ""
     property color tint: palette.windowText
     property bool coverHidden: false
     readonly property bool playing: player !== null && player.playbackStatus === L.Status.Playing
@@ -27,7 +28,7 @@ Column {
             height: 56
             radius: 10
             source: card.player ? card.artUrl : ""
-            fallbackIcon: card.player ? card.player.iconName || card.player.desktopEntry || "" : ""
+            fallbackIcon: L.playerIcon(card.player, card.siteIcon)
         }
         Column {
             width: parent.width - 68

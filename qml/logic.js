@@ -174,6 +174,17 @@ function islandState(hasPlayer, hovered, open, hasAlert, menu, tour) {
     return hovered ? "peek" : "compact"
 }
 
+// What stands in for a cover: the icon of the website it's playing from, or the app's.
+function playerIcon(player, siteIcon) {
+    return player ? siteIcon || player.iconName || player.desktopEntry || "" : ""
+}
+
+// Whether a position read from a player can be right. Until a page says how long its video is,
+// browsers give no length and stay at 0, however far it has played.
+function positionKnown(position, length) {
+    return position > 0 || length > 0
+}
+
 function formatTime(us) {
     var total = Math.floor(us / 1000000)
     if (!(total > 0))
@@ -561,6 +572,18 @@ function clockRoom(rowWidth, ring, shift) {
     if (!ring)
         return Math.ceil(rowWidth) + 24
     return Math.ceil(2 * Math.max(rowWidth / 2 + shift + 8, rowWidth / 2 - shift + 8 + ring + 12))
+}
+
+// The least width for a clock glance with the Activity or the desktops: they're 12 px from the left
+// end, and the battery ring (0 without one) as far from the right, with a gap to what's between them.
+function endsRoom(left, middle, ring, gap) {
+    return Math.ceil(12 + left + (middle > 0 ? gap + middle : 0) + (ring > 0 ? gap + ring : 0) + 12)
+}
+
+// Where something goes to be in the middle of width, but left and right clear of its ends. Without
+// room for both, it's clear of the left one.
+function middleX(width, size, left, right) {
+    return Math.max(left, Math.min((width - size) / 2, width - right - size))
 }
 
 // Each output's volume on the idle pill: its icon, a gap, and room for "100%".
@@ -1365,6 +1388,7 @@ function historyAdd(items, n, nowMs, days) {
     if (n.hostId) {
         row.service = n.service || ""
         row.event = n.event || ""
+        row.configurable = !!n.configurable
     }
     return historyPrune([row].concat(items.filter((r, i) => i !== at)), nowMs, days)
 }
@@ -1386,6 +1410,12 @@ function noteSources(rows) {
             sources.push({ desktopEntry: r.desktopEntry || "", service: service, app: r.app })
     }
     return sources
+}
+
+// Whether KDE has settings for a saved notification, as its popup would show. Ones saved before
+// that was kept had them if it knew their app.
+function noteConfigurable(row) {
+    return row.configurable !== undefined ? row.configurable : !!(row.desktopEntry || row.service)
 }
 
 // A sound's name, without its folder and type if it's a file.

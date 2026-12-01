@@ -178,7 +178,7 @@ Window {
         function onRecorded(note) {
             history.add({ app: note.app, desktopEntry: note.desktopEntry, icon: L.iconSource(note.icon || note.appIcon || note.desktopEntry), origin: note.origin,
                           title: note.title || note.app, body: L.plainBody(note.body), replaces: note.replaces, hostId: note.id, session: root.host.session,
-                          service: note.service, event: note.event })
+                          service: note.service, event: note.event, configurable: note.configurable })
         }
         function onHistoryRequested() { root.showNotifications() }
     }
@@ -517,8 +517,16 @@ Window {
         source: prefs.style.coverTint ? source.artUrl : ""
     }
 
+    // Stands in for a cover, or for a thumbnail until it has loaded. The site is only asked when
+    // there's no cover.
+    SiteIcons {
+        id: siteIcons
+        site: prefs.behaviour.coverLookup && source.player !== null && !source.hasCover ? source.site : ""
+    }
+
     PlayerSource {
         id: source
+        onSiteWanted: (identity, title) => MprisSeeks.askSite(identity, title)
         players: mpris.list
         pauseTimeoutMs: prefs.behaviour.pausedMinutes * 60000
         coverLookup: prefs.behaviour.coverLookup
@@ -535,8 +543,10 @@ Window {
         // A new song can take a moment to start after it says it's at 0:00, and a player can stall,
         // so the counted time is checked against the player's own while it's shown. Smaller
         // differences are left alone, so the time never twitches.
+        function onSiteRead(identity, title, site, thumbnail) { source.setSite(identity, title, site, thumbnail) }
         function onPositionRead(identity, title, position) {
-            if (source.player && source.player.identity === identity && (source.player.track || "") === title && Math.abs(island.songClock.value - position) > 250000)
+            if (source.player && source.player.identity === identity && (source.player.track || "") === title
+                    && L.positionKnown(position, source.player.length || 0) && Math.abs(island.songClock.value - position) > 250000)
                 island.songClock.moveTo(position)
         }
     }
@@ -576,6 +586,7 @@ Window {
                 out.muted = muted
         }
         artUrl: source.artUrl
+        siteIcon: siteIcons.icon.toString()
         lightTheme: prefs.style.theme === "light" || (prefs.style.theme === "system" && Kirigami.Theme.backgroundColor.hslLightness > 0.5)
         customColor: prefs.style.color || "transparent"
         fillOpacity: L.islandOpacity(prefs.style.opacity, prefs.style.translucent) / 100
@@ -617,6 +628,18 @@ Window {
         liveNotes: root.hosting ? root.host.live : ({})
         noteSession: root.hosting ? root.host.session : ""
         noteSettings: root.hosting ? appNotifySettings : null
+        // As on its popup, for as long as KDE has the notification: some apps open settings of their
+        // own. After that, the page KDE would open. The panel would be in front of it.
+        onNoteConfigured: row => {
+            island.open = false
+            const id = row.hostId
+            if (root.hosting && id && row.session === root.host.session && (root.host.live[id] || root.host.shown[id])) {
+                root.host.configure(id)
+            } else {
+                hostService.openKdeSettings(row.desktopEntry || "", row.service || "", row.event || "")
+                activateLater.activateSoon("systemsettings", "")
+            }
+        }
         // The panel would be in front of the file picker.
         onNoteSoundRequested: (service, event) => {
             island.open = false

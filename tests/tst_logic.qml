@@ -910,6 +910,37 @@ TestCase {
         compare(L.clockRoom(40, 19, 40), 2 * (20 + 40 + 8))
     }
 
+    function test_ends_of_the_pill() {
+        // Left end, then a gap, the middle, another and the ring; none for what isn't there.
+        compare(L.endsRoom(60, 40, 16, 14), 12 + 60 + 14 + 40 + 14 + 16 + 12)
+        compare(L.endsRoom(60, 40, 0, 14), 12 + 60 + 14 + 40 + 12)
+        compare(L.endsRoom(60, 0, 16, 14), 12 + 60 + 14 + 16 + 12)
+        compare(L.endsRoom(60.2, 0, 0, 14), 85)
+        compare(L.middleX(300, 40, 80, 40), 130)
+        // Moved off the middle by whichever end is longer, only as far as it has to be.
+        compare(L.middleX(300, 40, 150, 40), 150)
+        compare(L.middleX(300, 40, 20, 150), 110)
+        compare(L.middleX(100, 40, 50, 40), 50)
+    }
+
+    function test_player_icon() {
+        const zen = { iconName: "zen-icon", desktopEntry: "zen" }
+        compare(L.playerIcon(zen, "file:///site.png"), "file:///site.png")
+        compare(L.playerIcon(zen, ""), "zen-icon")
+        compare(L.playerIcon({ desktopEntry: "zen" }, ""), "zen")
+        compare(L.playerIcon({}, ""), "")
+        compare(L.playerIcon(null, "file:///site.png"), "")
+    }
+
+    function test_position_known() {
+        // A browser before the page says how long its video is.
+        compare(L.positionKnown(0, 0), false)
+        // A song that hasn't started yet, and a live stream that does say where it is.
+        compare(L.positionKnown(0, 200000000), true)
+        compare(L.positionKnown(5000000, 0), true)
+        compare(L.positionKnown(5000000, 200000000), true)
+    }
+
     function test_note_sources() {
         const row = (service, app) => Object.assign({ desktopEntry: "e", app: app }, service === undefined ? {} : { service: service })
         compare(L.noteSources([]), [])
@@ -924,6 +955,11 @@ TestCase {
         compare(L.historyAdd([], n, 1, 7)[0].event, undefined)
         let kept = L.historyAdd([], Object.assign({ hostId: "1", session: "s", service: "svc", event: "one" }, n), 1, 7)
         compare(kept[0].event, "one")
+        compare([{ configurable: true }, { configurable: false, desktopEntry: "e" }, { desktopEntry: "e" }, { service: "s" }, { desktopEntry: "", service: "" }, {}].map(L.noteConfigurable),
+                [true, false, true, true, false, false])
+        compare(L.historyAdd([], Object.assign({ hostId: "1", session: "s", configurable: true }, n), 1, 7)[0].configurable, true)
+        compare(L.historyAdd([], Object.assign({ hostId: "1", session: "s" }, n), 1, 7)[0].configurable, false)
+        compare(L.historyAdd([], n, 1, 7)[0].configurable, undefined)
         // An update can be of another kind.
         kept = L.historyAdd(kept, Object.assign({ hostId: "1", session: "s", service: "svc", event: "two" }, n, { replaces: 1 }), 2, 7)
         compare(kept.map(r => r.event), ["two"])

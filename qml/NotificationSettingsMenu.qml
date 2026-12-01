@@ -3,9 +3,8 @@ import QtQuick.Controls as QQC
 import org.kde.kirigami as Kirigami
 import "logic.js" as L
 
-// KDE's settings for an app's notifications and each of its events, or for the event that one
-// notification is for. Opens beside a button and stays inside bounds. Not a Popup, for the same
-// reason as DeviceList.
+// KDE's settings for an app's notifications, and for each of its events. Opens beside a button and
+// stays inside bounds. Not a Popup, for the same reason as DeviceList.
 Item {
     id: menu
 
@@ -22,12 +21,6 @@ Item {
     // What AppNotifySettings.load() says.
     property var values: ({})
     readonly property var events: values.events || []
-    // The notification it's for, and its event; nothing for the whole app.
-    property string entry: ""
-    property string entryEvent: ""
-    // Only from the notification's own service: another's event can have the same id.
-    readonly property var entryInfo: entry !== "" && entryEvent !== "" && source !== null && values.service === source.service
-                                     ? events.find(e => e.id === entryEvent) || null : null
     property string openEvent: ""
     property bool choosing: false
     property var sounds: []
@@ -36,11 +29,7 @@ Item {
 
     signal soundFileRequested(string service, string event)
 
-    // For one of the tab's groups.
-    function toggle(group, button) { show(group.key, group.rows, null, button) }
-    // For one of their rows.
-    function toggleRow(row, button) { show(row.key, [row], row, button) }
-    function show(group, rows, row, button) {
+    function toggle(group, button) {
         if (opened) {
             close()
             return
@@ -48,32 +37,17 @@ Item {
         const corner = button.mapToItem(bounds, button.width, button.height)
         buttonRight = corner.x
         buttonBottom = corner.y
-        sources = L.noteSources(rows)
-        entry = row ? row.id : ""
-        entryEvent = row && row.event || ""
-        key = group
+        sources = L.noteSources(group.rows)
+        key = group.key
         pick(0)
     }
-    function close() {
-        key = ""
-        entry = ""
-    }
-    // It goes with what it's for.
-    function follow(groups) {
-        const group = groups.find(g => g.key === key)
-        if (opened && (!group || (entry !== "" && !group.rows.some(r => r.id === entry))))
-            close()
-    }
+    function close() { key = "" }
     function pick(index) {
         at = index
-        openEvent = entry !== "" ? entryEvent : ""
+        openEvent = ""
         choosing = false
         flick.contentY = 0
         load()
-    }
-    function showApp() {
-        entry = ""
-        pick(at)
     }
     function load() {
         values = settings && source ? settings.load(source.desktopEntry, source.service) : ({})
@@ -339,9 +313,7 @@ Item {
                     objectName: "noteMenuTitle"
                     width: parent.width
                     height: 24
-                    readonly property string app: menu.values.other ? "Other applications" : menu.values.name || (menu.source ? menu.source.app : "")
-                    id: title
-                    text: menu.entryInfo ? menu.entryInfo.name : app
+                    text: menu.values.other ? "Other applications" : menu.values.name || (menu.source ? menu.source.app : "")
                     textFormat: Text.PlainText
                     color: palette.windowText
                     font.pixelSize: 13
@@ -387,63 +359,17 @@ Item {
                     visible: text !== ""
                     width: parent.width
                     bottomPadding: 6
-                    text: menu.entryInfo ? "For every notification of this kind from " + title.app + "."
-                        : menu.values.other ? "Shared by every app KDE can't identify."
+                    text: menu.values.other ? "Shared by every app KDE can't identify."
                         : menu.values.known === false ? "KDE has no settings for this app yet. They'll be here after its next notification."
-                        : menu.entry !== "" ? (menu.events.length > 0 ? "KDE doesn't know which kind of notification this is, so these apply to the whole app."
-                                                                      : "KDE has no settings for just this kind of notification, so these apply to the whole app.")
                         : menu.events.length === 0 ? "This app has no separate settings for each kind of notification." : ""
                     color: palette.placeholderText
                     font.pixelSize: 11
                     wrapMode: Text.Wrap
                 }
 
-                EventOptions {
-                    objectName: "noteMenuEntry"
-                    visible: menu.entryInfo !== null
-                    width: parent.width
-                    info: menu.entryInfo || ({})
-                }
-                Rectangle {
-                    objectName: "noteMenuApp"
-                    visible: menu.entryInfo !== null
-                    x: -6
-                    width: parent.width + 12
-                    height: 30
-                    radius: 8
-                    color: appArea.containsMouse ? palette.button : "transparent"
-                    Text {
-                        x: 6
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - 32
-                        text: "All settings for " + title.app
-                        textFormat: Text.PlainText
-                        color: palette.windowText
-                        font.pixelSize: 12
-                        elide: Text.ElideRight
-                    }
-                    Kirigami.Icon {
-                        anchors.right: parent.right
-                        anchors.rightMargin: 6
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 14
-                        height: 14
-                        source: "arrow-right"
-                        color: palette.windowText
-                        isMask: true
-                    }
-                    MouseArea {
-                        id: appArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: menu.showApp()
-                    }
-                }
-
                 Column {
                     objectName: "noteMenuOptions"
-                    visible: menu.values.known === true && menu.entryInfo === null
+                    visible: menu.values.known === true
                     width: parent.width
                     Option {
                         objectName: "notePopups"
@@ -476,7 +402,7 @@ Item {
 
                 Text {
                     objectName: "noteMenuEvents"
-                    visible: menu.events.length > 0 && menu.entryInfo === null
+                    visible: menu.events.length > 0
                     topPadding: 10
                     bottomPadding: 4
                     text: "EVENTS"
@@ -487,7 +413,7 @@ Item {
                 }
                 // By number: the list is a new one after each change, and its rows must stay to be clicked.
                 Repeater {
-                    model: menu.entryInfo === null ? menu.events.length : 0
+                    model: menu.events.length
                     delegate: Column {
                         id: event
                         required property int index

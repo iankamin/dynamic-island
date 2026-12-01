@@ -11,6 +11,7 @@ Item {
     property var playerChoices: []
     signal playerPicked(var p)
     property string artUrl: ""
+    property string siteIcon: ""
     // Fill for music progress and volume, and the colour of active music toggles.
     property color musicTint: palette.brightText
     property color accentTint: palette.accent
@@ -110,6 +111,7 @@ Item {
     property string noteSession: ""
     property var noteSettings: null
     signal noteSoundRequested(string service, string event)
+    signal noteConfigured(var row)
     signal noteActivated(string hostId)
     signal noteActionClicked(string hostId, string key)
     signal noteReplied(string hostId, string text)
@@ -421,6 +423,7 @@ Item {
                     player: panel.player
                     clock: panel.songClock
                     artUrl: panel.artUrl
+                    siteIcon: panel.siteIcon
                     tint: panel.musicTint
                     coverHidden: panel.coverHidden
                 }
@@ -480,6 +483,7 @@ Item {
             player: panel.player
             clock: panel.songClock
             artUrl: panel.artUrl
+            siteIcon: panel.siteIcon
             tint: panel.musicTint
             accentTint: panel.accentTint
         }
@@ -587,6 +591,7 @@ Item {
                 session: panel.noteSession
                 settings: panel.noteSettings
                 onSoundFileRequested: (service, event) => panel.noteSoundRequested(service, event)
+                onConfigureRequested: row => panel.noteConfigured(row)
                 onActivated: (id, hostId) => {
                     panel.history.markSeen(id)
                     panel.noteActivated(hostId)

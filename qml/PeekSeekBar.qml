@@ -1,44 +1,44 @@
 import QtQuick
 
-// A thin seek bar along the bottom of the music peek; drag or click to jump.
+// The music peek's seek bar; drag or click to jump. It's along the very top, from edge to edge, like
+// a notification's line (AlertView), and for the same reason there's no track behind it.
 Item {
     id: peekSeek
     objectName: "peekSeek"
     property var island: null
+    // The island's own top corners.
+    property real ear: 0
+    property real topR: 0
     // While dragging, the bar follows the pointer; the player seeks on release.
     property real dragFraction: -1
     readonly property real fraction: dragFraction >= 0 ? dragFraction
         : island.player && island.player.length > 0 ? Math.max(0, Math.min(1, island.livePosition / island.player.length)) : 0
 
-    Rectangle {
-        anchors.verticalCenter: parent.verticalCenter
-        width: parent.width
-        height: seekArea.containsMouse || seekArea.pressed ? 4 : 2
-        radius: height / 2
-        color: Qt.rgba(palette.windowText.r, palette.windowText.g, palette.windowText.b, 0.18)
+    x: -ear
+    width: island ? island.width + 2 * ear : 0
+    // More than the line, so that it's easy to hit.
+    height: 10
+
+    Item {
+        id: fill
+        objectName: "peekSeekFill"
+        readonly property color color: peekSeek.island.coverTinted ? peekSeek.island.coverTint : palette.windowText
+        width: parent.width * peekSeek.fraction
+        height: seekArea.containsMouse || seekArea.pressed ? 5 : 3
+        clip: true
         Behavior on height { NumberAnimation { duration: 120 } }
-        Rectangle {
-            objectName: "peekSeekFill"
-            width: parent.width * peekSeek.fraction
-            height: parent.height
-            radius: parent.radius
-            color: island.coverTinted ? island.coverTint : palette.windowText
+        TopStrip {
+            width: peekSeek.width
+            height: fill.height
+            ear: peekSeek.ear
+            topRadius: peekSeek.topR
+            color: fill.color
         }
-    }
-    Rectangle {
-        visible: seekArea.containsMouse || seekArea.pressed
-        width: 9
-        height: 9
-        radius: 4.5
-        x: peekSeek.fraction * peekSeek.width - width / 2
-        anchors.verticalCenter: parent.verticalCenter
-        color: palette.windowText
     }
     MouseArea {
         id: seekArea
         objectName: "peekSeekArea"
         anchors.fill: parent
-        anchors.topMargin: -3
         hoverEnabled: true
         enabled: island.player !== null && island.player.canSeek !== false
         cursorShape: Qt.PointingHandCursor

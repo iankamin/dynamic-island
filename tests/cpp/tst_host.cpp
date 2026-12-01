@@ -76,6 +76,23 @@ private Q_SLOTS:
         QCOMPARE(host.state(), QStringLiteral("lost"));
     }
 
+    void testSystemSettingsPage()
+    {
+        const auto arguments = [](const char *entry, const char *service, const char *event) {
+            return HostService::kdeSettingsArguments(QLatin1String(entry), QLatin1String(service), QLatin1String(event)).join(QLatin1Char('|'));
+        };
+        // As KDE's library starts it.
+        QCOMPARE(arguments("org.kde.spectacle", "spectacle", "newScreenshotSaved"),
+                 QStringLiteral("kcm_notifications|--args|--desktop-entry org.kde.spectacle --notifyrc spectacle --event-id newScreenshotSaved"));
+        QCOMPARE(arguments("app.zen_browser.zen", "", ""), QStringLiteral("kcm_notifications|--args|--desktop-entry app.zen_browser.zen"));
+        QCOMPARE(arguments("", "networkmanagement", "ConnectionActivated"), QStringLiteral("kcm_notifications|--args|--notifyrc networkmanagement --event-id ConnectionActivated"));
+        QCOMPARE(arguments("", "", ""), QStringLiteral("kcm_notifications"));
+        // Apps choose these, so they can't be more than a name: no other options, variables or paths.
+        for (const char *bad : {"--other", "-x", "a b", "a --other", "\"a\"", "$HOME", "%h", "../a", "a/b", "a;b", "a\nb", "`a`"})
+            QVERIFY2(arguments(bad, bad, bad) == QStringLiteral("kcm_notifications"), bad);
+        QCOMPARE(arguments("org.kde.spectacle", "a b", "ok"), QStringLiteral("kcm_notifications|--args|--desktop-entry org.kde.spectacle --event-id ok"));
+    }
+
     void testHelperMessages()
     {
         const auto jobs = PlasmaHelper::parse(QStringLiteral(R"({"protocol":1,"jobs":[{"id":"3","canPause":true,"canCancel":true,"paused":false},{"id":"4","canCancel":true},{"canPause":true}]})"));

@@ -38,7 +38,12 @@ public:
     // Opens a terminal that makes or undoes the switch (data/host-switch.sh), outside the island's
     // own unit, as it restarts the island. False if there's no script or terminal.
     Q_INVOKABLE bool openSwitch(bool toIsland);
-    Q_INVOKABLE void openKdeSettings();
+    // KDE's notification settings, at the page for an app or service with one of its events open.
+    // It's started apart from the island, whose service would take it along when it stops.
+    Q_INVOKABLE void openKdeSettings(const QString &desktopEntry = {}, const QString &service = {}, const QString &event = {});
+    // What System Settings is started with, the same as when Plasma does it. Apps choose the names,
+    // so any that could be taken for something else are left out.
+    static QStringList kdeSettingsArguments(const QString &desktopEntry, const QString &service, const QString &event);
 
 Q_SIGNALS:
     void changed();

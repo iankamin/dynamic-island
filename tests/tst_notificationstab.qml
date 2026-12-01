@@ -242,106 +242,56 @@ Item {
             compare(findChild(second, "noteEventReset").enabled, false)
         }
 
-        function test_each_notification_has_its_own_settings() {
-            const row = (id, event, service) => ({ id: id, key: "org.kde.powerdevil", app: "Power", desktopEntry: "org.kde.powerdevil", icon: "", title: id, body: "text", time: stage.now, seen: true,
-                                                   service: service === undefined ? "telegram" : service, event: event })
-            const group = rows => ({ key: "org.kde.powerdevil", app: "Power", icon: "", rows: rows })
-            const all4 = [row("a", "call"), row("b", "msg"), row("c", ""), row("d", "call", "plasma_workspace")]
-            const t = make([group(all4)])
-            const open = at => {
+        // The same button as on its popup, for what KDE has settings for.
+        function test_each_notification_opens_its_settings() {
+            const row = (id, more) => Object.assign({ id: id, key: "org.kde.powerdevil", app: "Power", desktopEntry: "org.kde.powerdevil", icon: "", title: id, body: "text", time: stage.now, seen: true }, more)
+            const saved = [row("a", { service: "powerdevil", event: "lowbattery", configurable: true, hostId: "4", session: "s" }),
+                           row("b", { service: "", event: "", configurable: false }), row("c", {}), row("d", { desktopEntry: "" })]
+            const t = make([{ key: "org.kde.powerdevil", app: "Power", icon: "", rows: saved }])
+            const asked = []
+            t.configureRequested.connect(r => asked.push(r))
+            const button = at => {
                 const r = rows(t)[at]
                 mouseMove(r, r.width / 2, 10)
-                const dots = findChild(r, "notifRowMenu")
-                tryCompare(dots, "visible", true)
-                waitForRendering(t)
-                mouseClick(dots)
+                tryCompare(findChild(r, "notifRemove"), "visible", true)
+                return findChild(r, "notifConfigure")
             }
-            // As with the app's, only while the island is the host.
-            mouseMove(rows(t)[0], 60, 10)
-            tryCompare(findChild(rows(t)[0], "notifRemove"), "visible", true)
-            compare(findChild(rows(t)[0], "notifRowMenu").visible, false)
-            const s = fakeSettings({ name: "Power Management" })
-            t.settings = s
-            const dots = findChild(rows(t)[0], "notifRowMenu"), x = findChild(rows(t)[0], "notifRemove")
-            tryCompare(dots, "visible", true)
-            const gap = x.mapToItem(t, 0, 0).x - dots.mapToItem(t, dots.width, 0).x
+            // Not while Plasma is the host.
+            compare(button(0).visible, false)
+            t.settings = fakeSettings()
+            const gear = button(0), x = findChild(rows(t)[0], "notifRemove")
+            tryCompare(gear, "visible", true)
+            compare(gear.iconName, "configure")
+            compare([gear.width, gear.height], [20, 20])
+            waitForRendering(t)
+            const gap = x.mapToItem(t, 0, 0).x - gear.mapToItem(t, gear.width, 0).x
             verify(gap >= 0 && gap < 6, gap)
-            compare(x.mapToItem(t, 0, 0).y, dots.mapToItem(t, 0, 0).y)
-
-            const menu = findChild(t, "notifSettingsMenu"), box = findChild(t, "noteMenu"), entry = findChild(box, "noteMenuEntry")
-            const shows = name => findChild(box, name).visible
-            open(0)
-            compare(menu.opened, true)
-            // Not a click on the notification.
+            compare(x.mapToItem(t, 0, 0).y, gear.mapToItem(t, 0, 0).y)
+            mouseClick(gear)
+            compare(asked.length, 1)
+            compare([asked[0].desktopEntry, asked[0].service, asked[0].event, asked[0].hostId, asked[0].session], ["org.kde.powerdevil", "powerdevil", "lowbattery", "4", "s"])
+            // Not a click on the notification, and not the app's menu.
             compare(stage.calls, [])
-            compare(findChild(box, "noteMenuTitle").text, "Incoming call")
-            verify(findChild(box, "noteMenuHint").text.endsWith("from Power Management."))
-            compare([shows("noteMenuEntry"), shows("noteMenuApp"), shows("noteMenuOptions"), shows("noteMenuEvents")], [true, true, false, false])
-            compare(findChild(box, "noteEvent0"), null)
-            waitForRendering(t)
-            s.taken()
-            mouseClick(findChild(entry, "noteEventPopup"))
-            compare(s.taken(), ["action telegram call Popup false"])
-            compare(findChild(entry, "noteEventPopup").checked, false)
-            mouseClick(findChild(entry, "noteEventChoose"))
-            waitForRendering(t)
-            const list = findChild(entry, "noteEventSounds")
-            tryCompare(list, "count", 3)
-            mouseClick(findChild(list, "noteSound1"))
-            compare(s.taken(), ["sound telegram call bell"])
-            compare(findChild(entry, "noteEventSoundName").text, "bell")
-            // Its button stays while the menu's open, wherever the pointer is. It stays with new cards
-            // too, until the notification is gone.
+            compare(findChild(t, "notifSettingsMenu").opened, false)
+            // As on popups: not for what KDE can't tell apart. Ones from before that was saved go by their app.
+            compare(button(1).visible, false)
+            tryCompare(button(2), "visible", true)
+            compare(button(3).visible, false)
+            // Away with the pointer, like the X.
             mouseMove(t, 2, 2)
-            compare(findChild(rows(t)[0], "notifRowMenu").visible, true)
-            t.groups = [group(all4.slice())]
-            compare(menu.opened, true)
-            t.groups = [group(all4.slice(1))]
-            compare(menu.opened, false)
-            t.groups = [group(all4)]
-
-            // And from there, to everything for the app.
-            open(1)
-            compare(findChild(box, "noteMenuTitle").text, "New message")
-            waitForRendering(t)
-            mouseClick(findChild(box, "noteMenuApp"))
-            compare(menu.opened, true)
-            compare(findChild(box, "noteMenuTitle").text, "Power Management")
-            compare([shows("noteMenuEntry"), shows("noteMenuApp"), shows("noteMenuOptions"), shows("noteMenuEvents")], [false, false, true, true])
-            compare(shows("noteMenuHint"), false)
-            menu.close()
-
-            // One whose kind isn't known has the app's. So has one from somewhere else, such as Plasma's
-            // shared events, even if the app has an event by that name: it's not the same one.
-            for (const at of [2, 3]) {
-                open(at)
-                compare(findChild(box, "noteMenuTitle").text, "Power Management", at)
-                verify(findChild(box, "noteMenuHint").text.startsWith("KDE doesn't know which kind"), at)
-                compare([shows("noteMenuEntry"), shows("noteMenuOptions"), shows("noteMenuEvents")], [false, true, true], at)
-                menu.close()
-            }
-            // The app's own menu is still for all of it.
-            mouseClick(all(t, "notifGroupMenu")[0])
-            compare(shows("noteMenuEntry"), false)
-            compare(shows("noteMenuOptions"), true)
+            tryCompare(findChild(rows(t)[2], "notifConfigure"), "visible", false)
+            // The app's own menu is still there.
+            compare(all(t, "notifGroupMenu").length, 1)
         }
 
         function test_an_app_without_events_says_so() {
             const t = make()
             t.settings = fakeSettings({ name: "", events: [], service: "" })
-            const box = findChild(t, "noteMenu"), menu = findChild(t, "notifSettingsMenu")
             mouseClick(all(t, "notifGroupMenu")[0])
+            const box = findChild(t, "noteMenu")
             compare(findChild(box, "noteMenuHint").text, "This app has no separate settings for each kind of notification.")
-            menu.close()
-            const r = rows(t)[0]
-            mouseMove(r, 60, 10)
-            tryCompare(findChild(r, "notifRowMenu"), "visible", true)
-            waitForRendering(t)
-            mouseClick(findChild(r, "notifRowMenu"))
-            compare(findChild(box, "noteMenuTitle").text, "Telegram")
-            verify(findChild(box, "noteMenuHint").text.startsWith("KDE has no settings for just this kind"))
             compare(findChild(box, "noteMenuOptions").visible, true)
-            compare(findChild(box, "noteMenuApp").visible, false)
+            compare(findChild(box, "noteMenuEvents").visible, false)
         }
 
         function test_settings_for_each_service() {

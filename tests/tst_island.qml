@@ -208,6 +208,10 @@ Item {
             tab().clearRequested()
             compare(done.slice(4), ["close 5", "close 5", "close 5"])
             compare(removed, ["r2", "r1", "group a", "all"])
+            const configured = []
+            island.noteConfigured.connect(row => configured.push(row.id))
+            tab().configureRequested(rows[1])
+            compare(configured, ["r2"])
             tab().activated("r1", "5")
             compare(done.slice(7), ["seen r1", "open 5"])
             compare(island.open, false)
@@ -514,7 +518,9 @@ Item {
             const ring = findChild(island, "batteryRing")
             tryCompare(island, "width", island.size.w)
             waitForRendering(island)
-            verify(row.mapToItem(island, 0, 0).x >= 8)
+            const left = findChild(island, "glanceWorkspace")
+            compare(left.mapToItem(island, 0, 0).x, 12)
+            verify(row.mapToItem(island, 0, 0).x >= left.mapToItem(island, left.width, 0).x + island.endGap - 1)
             const end = row.mapToItem(island, row.width, 0).x
             verify(end <= ring.mapToItem(island, 0, 0).x, end + " <= ring")
             verify(island.width <= 900, "width " + island.width)
@@ -560,12 +566,102 @@ Item {
             tryVerify(() => row.visible)
             tryCompare(island, "width", island.size.w)
             waitForRendering(island)
-            const start = row.mapToItem(island, 0, 0).x
-            const end = row.mapToItem(island, row.width, 0).x
-            verify(start >= 8, "starts at " + start)
+            const left = findChild(island, "glanceWorkspace")
+            compare(left.visible, true)
+            compare(left.mapToItem(island, 0, 0).x, 12)
+            const leftEnd = left.mapToItem(island, left.width, 0).x
             const limit = ring.visible ? ring.mapToItem(island, 0, 0).x : island.width - 8
-            verify(end <= limit, end + " <= " + limit)
+            verify(leftEnd <= limit, leftEnd + " <= " + limit)
+            if (row.width > 0) {
+                const start = row.mapToItem(island, 0, 0).x
+                const end = row.mapToItem(island, row.width, 0).x
+                verify(start >= leftEnd + island.endGap - 1, "starts at " + start + ", after " + leftEnd)
+                verify(end <= limit, end + " <= " + limit)
+            }
             verify(island.width <= 900, "width " + island.width)
+        }
+
+        // Like the battery ring and the notifications on the right.
+        function test_activity_and_desktops_are_at_the_left_end() {
+            const { island } = make(null)
+            island.idleWidth = 600
+            island.battery = 60
+            island.kdeActivity = ({ id: "1", name: "Gaming", icon: "" })
+            island.desktops = desks(1)
+            const left = findChild(island, "glanceWorkspace"), row = findChild(island, "glanceRow"), ring = findChild(island, "batteryRing")
+            const at = item => item.mapToItem(island, 0, 0).x
+            const middle = () => at(row) + row.width / 2
+            const show = glances => {
+                island.glances = Object.assign({ time: true, battery: true }, glances)
+                island.refreshGlance()
+                tryCompare(island, "width", island.size.w)
+                waitForRendering(island, 100)
+            }
+            show({ activity: true, desktops: true })
+            compare(at(left), 12)
+            compare(at(left), island.width - at(ring) - ring.width)
+            verify(at(findChild(island, "glanceActivity")) < at(findChild(island, "glancePager")))
+            // The time is in the very middle.
+            fuzzyCompare(middle(), island.width / 2, 1)
+            show({ desktops: true })
+            compare(at(findChild(island, "glancePager")), 12)
+            fuzzyCompare(middle(), island.width / 2, 1)
+            // They can still be clicked there.
+            const picked = []
+            island.desktopPicked.connect(id => picked.push(id))
+            mouseClick(findChild(island, "desktopPill2"))
+            compare(picked.length, 1)
+            compare(island.open, false)
+            // Away, the rest is where it was without them.
+            show({})
+            compare(left.visible, false)
+            fuzzyCompare(middle(), island.width / 2 - island.px(10), 1)
+
+            // Without the room for that, the time goes as near the middle as it can, and the pill is
+            // only as wide as it all needs.
+            island.idleWidth = 100
+            show({ activity: true, desktops: true })
+            verify(at(row) >= at(left) + left.width + island.endGap - 1)
+            verify(at(row) + row.width + island.endGap - 1 <= at(ring))
+            // A notification takes its place beside the battery without covering anything.
+            island.newNotifications = 3
+            tryCompare(findChild(island, "historyChip"), "visible", true)
+            tryCompare(island, "width", island.size.w)
+            waitForRendering(island, 100)
+            compare(at(left), 12)
+            verify(at(row) + row.width <= at(findChild(island, "historyChip")))
+        }
+
+        // It has the same width on the way back from something else as before it.
+        function test_the_ends_keep_their_room_while_something_else_shows() {
+            const { island } = make(null)
+            island.idleWidth = 100
+            island.kdeActivity = ({ id: "1", name: "Gaming", icon: "" })
+            island.desktops = desks(1)
+            island.glances = ({ time: true, activity: true, desktops: true })
+            island.refreshGlance()
+            tryCompare(island, "width", island.size.w)
+            const idle = island.sizes.idle.w
+            island.showAlert({ kind: "volume", value: 40, muted: false }, 600)
+            tryCompare(findChild(island, "glanceWorkspace"), "visible", false)
+            compare(island.sizes.idle.w, idle)
+            tryCompare(island, "mode", "idle", 3000)
+            tryCompare(island, "width", idle)
+        }
+
+        // With nothing before the volumes, there's no line before them either.
+        function test_volumes_alone_in_the_middle_have_no_line() {
+            const { island } = make(null)
+            const outs = [1, 2].map(i => createTemporaryObject(outputFake, stage, { index: i, description: "Out " + i, volume: 65536 }))
+            island.desktops = desks(1)
+            island.glances = ({ desktops: true, volumes: true })
+            island.busyOutputs = outs
+            island.refreshGlance()
+            const volumes = findChild(island, "glanceVolumes"), row = findChild(island, "glanceRow")
+            tryCompare(volumes, "visible", true)
+            waitForRendering(island, 100)
+            compare(volumes.x, 0)
+            compare(volumes.width, row.width)
         }
 
         function test_idle_shows_event_soon() {
@@ -1166,6 +1262,64 @@ Item {
             mouseRelease(seek, x, seek.height / 2)
             compare(island.player.position, Math.round(x / seek.width * 200000000))
             compare(bar.dragFraction, -1)
+        }
+
+        function test_website_icon_stands_in_for_a_cover() {
+            const { island } = make({ position: 0, length: 200000000, iconName: "zen-icon" })
+            // Every cover there is: on the pill, the Home card, the Music page and the one that flies between them.
+            const covers = () => {
+                const out = []
+                const walk = item => { for (const c of item.children) { if (c.fallbackIcon !== undefined && c.source !== undefined && c.radius !== undefined) out.push(c); walk(c) } }
+                walk(island)
+                return out
+            }
+            openTab(island, "todo")
+            const panel = findChild(island, "homePanel")
+            panel.tab = "music"
+            tryVerify(() => covers().length >= 3)
+            const all = covers()
+            verify(all.every(c => c.fallbackIcon === "zen-icon"), all.map(c => c.fallbackIcon).join())
+            island.siteIcon = "file:///site.png"
+            verify(all.every(c => c.fallbackIcon === "file:///site.png"), all.map(c => c.fallbackIcon).join())
+            // Only in a cover's place.
+            verify(all.every(c => String(c.source) === ""))
+            island.siteIcon = ""
+            verify(all.every(c => c.fallbackIcon === "zen-icon"))
+        }
+
+        // As a notification's line is.
+        function test_peek_seek_bar_is_along_the_top() {
+            const { island } = make({ position: 50000000, length: 200000000 })
+            compare(findChild(island, "peekSeek").visible, false)
+            mouseMove(island, 10, 30)
+            tryCompare(island, "height", 60)
+            tryCompare(island, "width", 390)
+            const bar = findChild(island, "peekSeek"), fill = findChild(island, "peekSeekFill"), area = findChild(island, "peekSeekArea")
+            compare(bar.visible, true)
+            const edges = () => { const at = fill.mapToItem(island, 0, 0); return [at.x, at.y, bar.width] }
+            compare(edges(), [-island.earSize, 0, island.width + 2 * island.earSize])
+            compare(fill.height, 3)
+            verify(Math.abs(fill.width - bar.width * bar.fraction) < 1)
+            // Only the line: a track would hide a see-through island's background.
+            compare(bar.children.length, 2)
+            // Thicker to use, and clear of the buttons.
+            mouseMove(area, area.width / 2, 1)
+            tryCompare(fill, "height", 5)
+            for (const name of ["peekPrevious", "peekNext"])
+                verify(findChild(island, name).mapToItem(island, 0, 0).y >= area.height, name)
+            // The screen's very edge works, and dragging past the end goes to the start.
+            mouseClick(area, area.width / 2, 0)
+            compare(island.player.position, 100000000)
+            mousePress(area, area.width / 2, 2)
+            mouseMove(area, -30, 2)
+            mouseRelease(area, -30, 2)
+            compare(island.player.position, 0)
+            // Floating, it keeps inside the rounded corners.
+            island.pill = true
+            mouseMove(island, 10, 30)
+            tryCompare(island, "width", 390)
+            tryVerify(() => bar.topR > 0 && bar.ear === 0)
+            compare(edges(), [0, 0, island.width])
         }
 
         function test_peek_seek_bar_hidden_without_length() {

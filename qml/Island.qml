@@ -18,6 +18,8 @@ Item {
     signal playerPicked(var p)
     // The player's cover as PlayerSource holds it; player.artUrl itself can blink out.
     property string artUrl: ""
+    // Of the website it's playing from (SiteIcons), for when there's no cover.
+    property string siteIcon: ""
     // The cover's colour (CoverColor), when there is one; music controls use musicTint.
     // Theme: light or dark colours for everything inside, and a see-through fill KWin blurs behind.
     property bool lightTheme: false
@@ -100,6 +102,7 @@ Item {
     property string noteSession: ""
     property var noteSettings: null
     signal noteSoundRequested(string service, string event)
+    signal noteConfigured(var row)
     signal noteActivated(string hostId)
     signal noteActionClicked(string hostId, string key)
     signal noteReplied(string hostId, string text)
@@ -504,10 +507,16 @@ Item {
     readonly property string mode: L.islandState(activities.length > 0, hovered, open, alert !== null, menuOpen, tourActive)
     readonly property bool playing: player !== null && player.playbackStatus === L.Status.Playing
 
+    // Between what's at the ends of the idle pill and what's in its middle.
+    readonly property int endGap: px(14)
+    // Not whether their row is visible: that's also off while the pill changes to something else,
+    // which would change its width on the way.
+    readonly property bool showsWorkspace: idleMode === "glances" && glance.kind === "clock" && (!!glance.showActivity || !!glance.showDesktops)
     readonly property var sizes: ({
         idle: { w: Math.max(idleMode === "glances" ? L.workspaceRoom(glance, activityNameWidth, pagerDesktops, volumeOutputs.length, closedScale) : 0,
                     // Only the clock's row has a width of its own; the other glances' titles follow the pill's.
-                    idleMode === "glances" && glance.kind === "clock" ? L.clockRoom(glanceRow.implicitWidth, glance.showBattery ? chipHeight : 0, px(10)) : 0,
+                    idleMode === "glances" && glance.kind === "clock" && !showsWorkspace ? L.clockRoom(glanceRow.implicitWidth, glance.showBattery ? chipHeight : 0, px(10)) : 0,
+                    showsWorkspace ? L.endsRoom(workspaceRow.implicitWidth, glanceRow.implicitWidth, glance.showBattery ? chipHeight : 0, endGap) : 0,
                     idleMode !== "glances" ? idleWidth
                     : glance.kind === "event" ? Math.max(idleWidth, px(glance.link ? 290 : 230))
                     : glance.kind === "todo" ? Math.max(idleWidth, px(250))
@@ -755,13 +764,118 @@ Item {
     Slide {
         shown: island.mode === "idle" && island.idleMode !== "nothing"
 
+        // At the left end, as far from it as the battery ring is from the right one.
+        Row {
+            id: workspaceRow
+            objectName: "glanceWorkspace"
+            height: island.chipHeight
+            visible: island.showsWorkspace
+            anchors.left: parent.left
+            anchors.leftMargin: 12
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: island.px(7)
+
+            // KDE's current Activity.
+            Kirigami.Icon {
+                roundToIconSize: false
+                objectName: "glanceActivityIcon"
+                visible: !!island.glance.showActivity
+                anchors.verticalCenter: parent.verticalCenter
+                width: island.chipHeight
+                height: island.chipHeight
+                // Not a mask: people pick full-colour icons for their Activities too.
+                source: island.kdeActivity.icon || "activities"
+                fallback: "activities"
+                color: palette.windowText
+            }
+            PillText {
+                objectName: "glanceActivity"
+                visible: !!island.glance.showActivity
+                width: island.activityNameWidth
+                text: island.kdeActivity.name || ""
+                textFormat: Text.PlainText
+                color: palette.windowText
+                font.weight: Font.DemiBold
+                elide: Text.ElideRight
+                // Opens KDE's Activity switcher; covers the icon before the name too.
+                MouseArea {
+                    objectName: "glanceActivityArea"
+                    anchors.fill: parent
+                    anchors.margins: -8
+                    anchors.leftMargin: -island.px(27)
+                    anchors.rightMargin: -5
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: island.activitySwitcherRequested()
+                }
+            }
+            Rectangle {
+                visible: !!island.glance.showActivity && !!island.glance.showDesktops
+                anchors.verticalCenter: parent.verticalCenter
+                width: 1
+                height: island.chipHeight
+                color: palette.dark
+            }
+
+            // A pager like Plasma's: a grey pill per virtual desktop, the current one in the
+            // accent colour. Click one to switch to it.
+            Row {
+                objectName: "glancePager"
+                visible: !!island.glance.showDesktops
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: L.PAGER_GAP
+                Repeater {
+                    // Counted, not the list itself: a switch then recolours the pills instead of making them again.
+                    model: island.pagerDesktops.length
+                    delegate: Rectangle {
+                        id: desktopPill
+                        required property int index
+                        readonly property var desktop: island.pagerDesktops[index] || ({ id: "", number: 0, current: false })
+                        readonly property bool current: !!desktop.current
+                        objectName: "desktopPill" + index
+                        width: L.pagerPillWidth(desktop.number, island.closedScale)
+                        height: island.chipHeight
+                        radius: height / 2
+                        color: current ? palette.accent
+                             : Qt.rgba(palette.windowText.r, palette.windowText.g, palette.windowText.b, desktopArea.containsMouse ? 0.42 : 0.28)
+                        Behavior on color { ColorAnimation { duration: 150 } }
+                        PillText {
+                            objectName: "desktopNumber"
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: desktopPill.desktop.number
+                            // White on the accent like the Join button, unless the accent is too pale for it.
+                            color: !desktopPill.current ? palette.windowText
+                                 : L.contrastRatio("#ffffff", palette.accent) >= 3 ? "#ffffff" : "#111113"
+                            font.weight: Font.DemiBold
+                            font.features: { "tnum": 1 }
+                        }
+                        MouseArea {
+                            id: desktopArea
+                            anchors.fill: parent
+                            // Half the gap either side, so there's no dead space between pills.
+                            anchors.leftMargin: -L.PAGER_GAP / 2
+                            anchors.rightMargin: -L.PAGER_GAP / 2
+                            anchors.topMargin: -8
+                            anchors.bottomMargin: -8
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: island.desktopPicked(desktopPill.desktop.id)
+                        }
+                    }
+                }
+            }
+        }
+
         Row {
             id: glanceRow
             objectName: "glanceRow"
             height: island.chipHeight
             visible: island.idleMode === "glances" && island.glance.kind !== "none"
-            anchors.centerIn: parent
-            anchors.horizontalCenterOffset: -(island.indicatorWidth + island.historyChipWidth) / 2 - (batteryRing.visible ? island.px(10) : 0)
+            anchors.verticalCenter: parent.verticalCenter
+            // Beside the Activity and desktops it's in the very middle, or as near as the two ends leave room for.
+            x: island.showsWorkspace
+                ? L.middleX(parent.width, width, 12 + workspaceRow.width + island.endGap,
+                            12 + island.indicatorWidth + island.historyChipWidth + (batteryRing.visible ? batteryRing.width + island.endGap : 0))
+                : (parent.width - width - island.indicatorWidth - island.historyChipWidth) / 2 - (batteryRing.visible ? island.px(10) : 0)
             spacing: island.px(7)
             readonly property string kind: island.glance.kind
             readonly property color tint: kind === "event" ? palette.accent : kind === "batteryLow" || kind === "deviceLow" ? "#ff6b6b" : palette.windowText
@@ -844,104 +958,6 @@ Item {
                     hoverEnabled: true
                     onClicked: island.linkRequested(island.glance.link)
                 }
-            }
-
-            // KDE's current Activity.
-            Kirigami.Icon {
-                roundToIconSize: false
-                objectName: "glanceActivityIcon"
-                visible: parent.kind === "clock" && island.glance.showActivity
-                anchors.verticalCenter: parent.verticalCenter
-                width: island.chipHeight
-                height: island.chipHeight
-                // Not a mask: people pick full-colour icons for their Activities too.
-                source: island.kdeActivity.icon || "activities"
-                fallback: "activities"
-                color: palette.windowText
-            }
-            PillText {
-                objectName: "glanceActivity"
-                visible: parent.kind === "clock" && island.glance.showActivity
-                width: island.activityNameWidth
-                text: island.kdeActivity.name || ""
-                textFormat: Text.PlainText
-                color: palette.windowText
-                font.weight: Font.DemiBold
-                elide: Text.ElideRight
-                // Opens KDE's Activity switcher; covers the icon before the name too.
-                MouseArea {
-                    objectName: "glanceActivityArea"
-                    anchors.fill: parent
-                    anchors.margins: -8
-                    anchors.leftMargin: -island.px(27)
-                    anchors.rightMargin: -5
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: island.activitySwitcherRequested()
-                }
-            }
-            Rectangle {
-                visible: parent.kind === "clock" && island.glance.showActivity
-                         && (island.glance.showDesktops || island.glance.showTime || island.glance.showWeather || island.updateCounts > 0)
-                anchors.verticalCenter: parent.verticalCenter
-                width: 1
-                height: island.chipHeight
-                color: palette.dark
-            }
-
-            // A pager like Plasma's: a grey pill per virtual desktop, the current one in the
-            // accent colour. Click one to switch to it.
-            Row {
-                objectName: "glancePager"
-                visible: parent.kind === "clock" && island.glance.showDesktops
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: L.PAGER_GAP
-                Repeater {
-                    // Counted, not the list itself: a switch then recolours the pills instead of making them again.
-                    model: island.pagerDesktops.length
-                    delegate: Rectangle {
-                        id: desktopPill
-                        required property int index
-                        readonly property var desktop: island.pagerDesktops[index] || ({ id: "", number: 0, current: false })
-                        readonly property bool current: !!desktop.current
-                        objectName: "desktopPill" + index
-                        width: L.pagerPillWidth(desktop.number, island.closedScale)
-                        height: island.chipHeight
-                        radius: height / 2
-                        color: current ? palette.accent
-                             : Qt.rgba(palette.windowText.r, palette.windowText.g, palette.windowText.b, desktopArea.containsMouse ? 0.42 : 0.28)
-                        Behavior on color { ColorAnimation { duration: 150 } }
-                        PillText {
-                            objectName: "desktopNumber"
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: desktopPill.desktop.number
-                            // White on the accent like the Join button, unless the accent is too pale for it.
-                            color: !desktopPill.current ? palette.windowText
-                                 : L.contrastRatio("#ffffff", palette.accent) >= 3 ? "#ffffff" : "#111113"
-                            font.weight: Font.DemiBold
-                            font.features: { "tnum": 1 }
-                        }
-                        MouseArea {
-                            id: desktopArea
-                            anchors.fill: parent
-                            // Half the gap either side, so there's no dead space between pills.
-                            anchors.leftMargin: -L.PAGER_GAP / 2
-                            anchors.rightMargin: -L.PAGER_GAP / 2
-                            anchors.topMargin: -8
-                            anchors.bottomMargin: -8
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: island.desktopPicked(desktopPill.desktop.id)
-                        }
-                    }
-                }
-            }
-            Rectangle {
-                visible: parent.kind === "clock" && island.glance.showDesktops
-                         && (island.glance.showTime || island.glance.showWeather || island.updateCounts > 0)
-                anchors.verticalCenter: parent.verticalCenter
-                width: 1
-                height: island.chipHeight
-                color: palette.dark
             }
 
             PillText {
@@ -1027,8 +1043,7 @@ Item {
             // The volume of each output with something playing, when there's more than one.
             Rectangle {
                 visible: parent.kind === "clock" && island.glance.showVolumes
-                         && (island.glance.showActivity || island.glance.showDesktops || island.glance.showTime
-                             || island.glance.showWeather || island.updateCounts > 0)
+                         && (island.glance.showTime || island.glance.showWeather || island.updateCounts > 0)
                 anchors.verticalCenter: parent.verticalCenter
                 width: 1
                 height: island.chipHeight
@@ -1274,7 +1289,7 @@ Item {
             x: island.mode === "peek" ? 12 : 8
             y: (island.height - side) / 2
             source: island.player ? island.artUrl : ""
-            fallbackIcon: island.player ? island.player.iconName || island.player.desktopEntry || "" : ""
+            fallbackIcon: L.playerIcon(island.player, island.siteIcon)
         }
 
         Bars {
@@ -1405,16 +1420,6 @@ Item {
                 font.pixelSize: 12
                 elide: Text.ElideRight
             }
-        }
-
-        PeekSeekBar {
-            island: island
-            visible: island.mode === "peek" && island.player !== null && island.player.length > 0
-            anchors.left: art.left
-            anchors.right: peekNext.right
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: 1
-            height: 10
         }
 
         ControlButton {
@@ -1703,6 +1708,14 @@ Item {
 
     PillMenu { island: island }
 
+    // Not with the rest of the music, which fades in and out: it stays on the island's edge.
+    PeekSeekBar {
+        island: island
+        visible: island.musicShown && island.mode === "peek" && island.player.length > 0
+        ear: notch.ear
+        topR: notch.topR
+    }
+
     AlertView {
         alert: island.alert
         timeLeft: island.alertLeft
@@ -1851,6 +1864,7 @@ Item {
             noteSession: island.noteSession
             noteSettings: island.noteSettings
             onNoteSoundRequested: (service, event) => island.noteSoundRequested(service, event)
+            onNoteConfigured: row => island.noteConfigured(row)
             onNoteActivated: hostId => {
                 island.open = false
                 island.noteActivated(hostId)
@@ -1868,6 +1882,7 @@ Item {
             playerChoices: island.playerChoices
             onPlayerPicked: p => island.playerPicked(p)
             artUrl: island.artUrl
+            siteIcon: island.siteIcon
             musicTint: island.coverTinted ? island.coverTint : palette.brightText
             accentTint: island.musicTint
             timer: island.timer

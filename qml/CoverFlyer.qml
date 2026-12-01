@@ -1,4 +1,5 @@
 import QtQuick
+import "logic.js" as L
 
 // The pill's cover on its way into the open panel. It lives on the window (the island's parent),
 // so the centred island growing around it doesn't drag it along.
@@ -57,7 +58,7 @@ Item {
         anchors.fill: parent
         radius: Math.round(width * 0.2)
         source: flyer.island && flyer.island.player ? flyer.island.artUrl : ""
-        fallbackIcon: flyer.island && flyer.island.player ? flyer.island.player.iconName || flyer.island.player.desktopEntry || "" : ""
+        fallbackIcon: flyer.island ? L.playerIcon(flyer.island.player, flyer.island.siteIcon) : ""
     }
     NumberAnimation on progress {
         id: flight

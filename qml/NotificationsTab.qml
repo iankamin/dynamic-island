@@ -23,6 +23,8 @@ Item {
     // otherwise it keeps Plasma's popups off itself.
     property var settings: null
     signal soundFileRequested(string service, string event)
+    // KDE's page for what a row is, as from its popup.
+    signal configureRequested(var row)
 
     signal openRequested(string id, string desktopEntry, string origin)
     signal activated(string id, string hostId)
@@ -33,7 +35,7 @@ Item {
     signal clearRequested()
 
     // A new list of groups makes new cards, so the menu isn't in one.
-    onGroupsChanged: settingsMenu.follow(groups)
+    onGroupsChanged: if (!groups.some(g => g.key === settingsMenu.key)) settingsMenu.close()
     NotificationSettingsMenu {
         id: settingsMenu
         objectName: "notifSettingsMenu"
@@ -319,20 +321,27 @@ Item {
                         x: 22
                         anchors.top: titleText.bottom
                         anchors.topMargin: 3
-                        width: (tab.settings !== null ? rowMenu.x : removeRow.x) - x - 10
+                        width: (configureRow.configurable ? configureRow.x : removeRow.x) - x - 10
                         text: row.modelData.body
                         color: palette.placeholderText
                         font.pixelSize: 11
                         elide: Text.ElideRight
                     }
-                    DotsButton {
-                        id: rowMenu
-                        objectName: "notifRowMenu"
-                        visible: tab.settings !== null && (hover.hovered || settingsMenu.entry === row.modelData.id)
+                    // The same as on its popup (NotificationCard).
+                    ControlButton {
+                        id: configureRow
+                        readonly property bool configurable: tab.settings !== null && L.noteConfigurable(row.modelData)
+                        objectName: "notifConfigure"
+                        visible: configurable && hover.hovered
                         anchors.right: removeRow.left
                         anchors.rightMargin: 2
                         y: 22
-                        onClicked: settingsMenu.toggleRow(row.modelData, rowMenu)
+                        width: 20
+                        height: 20
+                        iconSize: 13
+                        iconName: "configure"
+                        iconColor: palette.placeholderText
+                        onClicked: tab.configureRequested(row.modelData)
                     }
                     RemoveButton {
                         id: removeRow

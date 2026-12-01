@@ -14,18 +14,48 @@ QtObject {
     // Each real player once, for picking.
     readonly property var choices: L.distinctPlayers(players)
     function pin(p) { pinned = p }
-    // The chosen player's cover, kept through the gaps browsers leave (see L.heldArt).
-    readonly property string artUrl: held.url
+    // The chosen player's cover, kept through the gaps browsers leave (see L.heldArt), or else the
+    // video's thumbnail.
+    readonly property string artUrl: held.url || thumbnail
+    // Whether that's a real cover, not a thumbnail.
+    readonly property bool hasCover: held.url !== ""
+
+    // The website the song is playing from (www.youtube.com), or nothing. Plasma doesn't pass it on,
+    // so it's asked for with each song. The last one stays until the answer, so its icon doesn't blink.
+    property string site: ""
+    property string siteFrom: ""
+    signal siteWanted(string identity, string title)
+    function setSite(identity, title, host, thumbnailUrl) {
+        if (!player || (player.identity || "") !== identity || (player.track || "") !== title)
+            return
+        site = host
+        // It's the video's own, so there's nothing to look up.
+        video = { key: artKey(player), url: thumbnailUrl || "" }
+        if (thumbnail)
+            lookupTimer.stop()
+    }
+    // A YouTube video's thumbnail, by the song it's for: the next one never gets it.
+    property var video: ({ key: "", url: "" })
+    readonly property string thumbnail: coverLookup && video.key !== "" && video.key === held.key ? video.url : ""
+    function updateSite() {
+        const identity = player ? player.identity || "" : ""
+        if (siteFrom !== identity)
+            site = ""
+        siteFrom = identity
+        if (identity)
+            siteWanted(identity, player.track || "")
+    }
 
     property var held: ({ key: "", url: "" })
     function artKey(p) { return (p.desktopEntry || "") + "\n" + (p.artist || "") + "\n" + (p.track || "") }
     function updateArt() {
+        updateSite()
         const p = player
         held = p ? L.heldArt(held, { key: artKey(p), url: p.artUrl || "" })
                  : { key: "", url: "" }
         // Brave and other browsers often never send the cover of a skipped-to song; look it up instead.
         lookupTimer.stop()
-        if (!coverLookup || !p || held.url || !p.track || !p.artist)
+        if (!coverLookup || !p || artUrl || !p.track || !p.artist)
             return
         if (lookups.has(held.key)) {
             if (lookups.get(held.key))
@@ -65,7 +95,7 @@ QtObject {
         interval: source.lookupDelayMs
         onTriggered: {
             const p = source.player
-            if (!p || source.held.url)
+            if (!p || source.artUrl)
                 return
             const key = source.held.key
             const artist = p.artist, track = p.track
@@ -75,7 +105,7 @@ QtObject {
                     return
                 const url = L.pickCover(data.results, artist, track)
                 source.lookups.set(key, url)
-                if (url && source.held.key === key && !source.held.url)
+                if (url && source.held.key === key && !source.artUrl)
                     source.held = { key: key, url: url }
             })
         }

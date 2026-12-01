@@ -17,6 +17,7 @@ TestCase {
             property string track: "Evaluasi"
             property string artist: "Hindia"
             property string artUrl: ""
+            property string identity: ""
         }
     }
 
@@ -181,6 +182,81 @@ TestCase {
         source.players = [makeFake()]
         wait(50)
         compare(tc.requests.length, 0)
+        compare(source.artUrl, "")
+    }
+
+    function test_site_is_asked_for_with_each_song() {
+        const source = makeSource()
+        const asked = []
+        source.siteWanted.connect((identity, title) => asked.push(identity + " / " + title))
+        const a = makeFake({ track: "One", identity: "Zen" })
+        source.players = [a]
+        tryVerify(() => asked.includes("Zen / One"))
+        // Only an answer about what's playing counts.
+        source.setSite("Zen", "Another", "wrong.example")
+        source.setSite("Other", "One", "wrong.example")
+        compare(source.site, "")
+        source.setSite("Zen", "One", "www.youtube.com")
+        compare(source.site, "www.youtube.com")
+        // The next song's is asked for; until then the last one stays, so that its icon doesn't blink.
+        a.track = "Two"
+        tryVerify(() => asked.includes("Zen / Two"))
+        compare(source.site, "www.youtube.com")
+        source.setSite("Zen", "Two", "")
+        compare(source.site, "")
+        // Another player isn't on the same site.
+        source.setSite("Zen", "Two", "www.youtube.com")
+        source.players = [makeFake({ track: "Three", identity: "mpv" })]
+        tryVerify(() => asked.includes("mpv / Three"))
+        compare(source.site, "")
+        source.players = []
+        tryCompare(source, "player", null)
+        compare(source.site, "")
+    }
+
+    function test_youtube_thumbnail_is_the_cover() {
+        const source = lookupSource([{ artistName: "Hindia", trackName: "Evaluasi", artworkUrl100: "https://x/a/100x100bb.jpg" }])
+        source.lookupDelayMs = 100
+        const one = "https://i.ytimg.com/vi/aB3_-xyz789/mqdefault.jpg"
+        const a = makeFake({ identity: "Zen" })
+        source.players = [a]
+        wait(20)
+        source.setSite("Zen", "Evaluasi", "www.youtube.com", one)
+        compare(source.artUrl, one)
+        // It isn't a cover, so YouTube's icon is there until it has loaded.
+        compare(source.hasCover, false)
+        // It's the right picture, so iTunes isn't asked, however often the player says the same again.
+        wait(150)
+        source.updateArt()
+        wait(150)
+        compare(tc.requests, [])
+        compare(source.artUrl, one)
+        // The next video doesn't get it, even before the answer about it.
+        a.track = "Next"
+        tryCompare(source, "artUrl", "")
+        source.setSite("Zen", "Evaluasi", "www.youtube.com", one)
+        compare(source.artUrl, "")
+        const two = "https://i.ytimg.com/vi/00000000000/mqdefault.jpg"
+        source.setSite("Zen", "Next", "www.youtube.com", two)
+        compare(source.artUrl, two)
+        // The player's own cover comes first.
+        a.artUrl = "file:///own.jpg"
+        tryCompare(source, "artUrl", "file:///own.jpg")
+        compare(source.hasCover, true)
+    }
+
+    function test_thumbnail_goes_with_the_setting() {
+        const source = lookupSource([])
+        source.lookupDelayMs = 1000
+        source.players = [makeFake({ identity: "Zen" })]
+        wait(20)
+        source.setSite("Zen", "Evaluasi", "www.youtube.com", "https://i.ytimg.com/vi/aB3_-xyz789/mqdefault.jpg")
+        verify(source.artUrl !== "")
+        source.coverLookup = false
+        compare(source.artUrl, "")
+        // Another site has none.
+        source.coverLookup = true
+        source.setSite("Zen", "Evaluasi", "soundcloud.com", "")
         compare(source.artUrl, "")
     }
 

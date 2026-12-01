@@ -23,17 +23,28 @@ public:
     // positionRead. Plasma can't do this: asking it to read the position again leaves its copy as it was.
     Q_INVOKABLE void askPosition(const QString &identity, const QString &title);
 
+    // The same for the website it's playing from, which Plasma doesn't pass on at all; the answer
+    // comes as siteRead. Only the site's name is passed on (www.youtube.com), or nothing without
+    // one, and for a YouTube video the address of its thumbnail.
+    Q_INVOKABLE void askSite(const QString &identity, const QString &title);
+    static QString siteOf(const QString &url);
+    static QString thumbnailOf(const QString &url);
+
 Q_SIGNALS:
     // identity and title: the player's MPRIS Identity and song, as Plasma shows them; position in
     // microseconds.
     void seeked(const QString &identity, const QString &title, qlonglong position);
     void positionRead(const QString &identity, const QString &title, qlonglong position);
+    void siteRead(const QString &identity, const QString &title, const QString &site, const QString &thumbnail);
 
 private Q_SLOTS:
     void onSeeked(qlonglong position);
 
 private:
+    // done gets the bus address of the player, if it's found.
+    void find(const QString &identity, const QString &title, std::function<void(const QString &)> done);
     void readPosition(const QString &identity, const QString &title, const QString &service);
+    void readSite(const QString &identity, const QString &title, const QString &service);
     void title(const QString &service, std::function<void(const QString &)> done);
     void get(const QString &service, const QString &iface, const QString &name, std::function<void(const QVariant &)> done);
 
