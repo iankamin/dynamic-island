@@ -1264,6 +1264,462 @@ Item {
             compare(bar.dragFraction, -1)
         }
 
+        // Music, the timer and jobs as small pills on the idle island.
+        function makePills(props, withTimer, jobs) {
+            const made = make(props, withTimer)
+            made.island.activityPills = true
+            made.island.battery = 60
+            made.island.desktops = desks(1)
+            made.island.glances = ({ time: true, battery: true, desktops: true })
+            if (jobs)
+                made.island.jobs = jobsOf(jobs)
+            made.island.refreshGlance()
+            return made
+        }
+        function settle(island) {
+            // The pills are laid out a frame later, and the width follows them.
+            waitForRendering(island, 100)
+            tryVerify(() => island.width === island.size.w && island.height === island.size.h)
+            waitForRendering(island, 100)
+        }
+
+        function test_pills_leave_the_idle_island_as_it_is() {
+            const { island } = makePills({ position: 0, length: 200000000 }, true, 2)
+            island.newNotifications = 2
+            tryCompare(findChild(island, "historyChip"), "visible", true)
+            settle(island)
+            compare(island.mode, "idle")
+            compare(island.activities, [])
+            for (const name of ["glanceTime", "glancePager", "batteryRing", "musicPill", "timerPill", "jobsPill"])
+                compare(findChild(island, name).visible, true, name)
+            compare(findChild(island, "pillBars").running, true)
+            compare(findChild(island, "timerPillText").text, "4:32")
+            compare(findChild(island, "jobsPillText").text, "2 · 57%")
+            // In order, without touching each other or anything else.
+            const row = ["glanceWorkspace", "glanceRow", "musicPill", "timerPill", "jobsPill", "historyChip", "batteryRing"].map(name => findChild(island, name))
+            for (let i = 1; i < row.length; ++i) {
+                const end = row[i - 1].mapToItem(island, row[i - 1].width, 0).x, start = row[i].mapToItem(island, 0, 0).x
+                verify(start - end >= 5, row[i - 1].objectName + " ends at " + end + ", " + row[i].objectName + " starts at " + start)
+            }
+            verify(row[6].mapToItem(island, row[6].width, 0).x <= island.width)
+            // Rounded, and as tall as the desktops beside the time.
+            const pill = findChild(island, "timerPill").children.find(c => c.radius !== undefined)
+            compare([pill.height, pill.radius], [island.chipHeight, island.chipHeight / 2])
+            // Each is only there for as long as it's going on.
+            island.jobs = jobsOf(0)
+            compare(findChild(island, "jobsPill").visible, false)
+            island.timer = null
+            compare(findChild(island, "timerPill").visible, false)
+            island.player = null
+            compare(findChild(island, "musicPill").visible, false)
+            compare(island.activityPillsWidth, 0)
+        }
+
+        function test_pointing_at_a_pill_opens_its_peek_data() {
+            return [{ tag: "music", w: 390, h: 60 }, { tag: "timer", w: 330, h: 60 }, { tag: "jobs", w: 360, h: 22 + 2 * 42 }]
+        }
+        function test_pointing_at_a_pill_opens_its_peek(data) {
+            const { island } = makePills({ position: 0, length: 200000000 }, true, 2)
+            settle(island)
+            compare(island.peekDelay, 400)
+            const modes = []
+            island.modeChanged.connect(() => modes.push(island.mode))
+            // Not from anywhere else.
+            mouseMove(findChild(island, "glanceTime"))
+            wait(600)
+            compare(island.mode, "idle")
+            const pill = findChild(island, data.tag + "Pill")
+            mouseMove(pill, pill.width / 2, pill.height / 2)
+            wait(250)
+            compare(island.mode, "idle")
+            tryCompare(island, "mode", "peek", 400)
+            compare(island.activity, data.tag)
+            tryCompare(island, "width", data.w)
+            tryCompare(island, "height", data.h)
+            // It stays while the pointer's anywhere on it, and then goes straight back.
+            mouseMove(island, 20, 20)
+            wait(500)
+            compare(island.mode, "peek")
+            mouseMove(stage, 2, stage.height - 2)
+            tryCompare(island, "mode", "idle")
+            compare(modes, ["peek", "idle"])
+            compare(island.peeking, "")
+        }
+
+        // Jobs are a new list every second: that mustn't start the wait over.
+        function test_pointing_at_a_pill_isnt_interrupted_by_updates() {
+            const { island } = makePills({ position: 0, length: 200000000 }, true, 2)
+            settle(island)
+            const pill = findChild(island, "jobsPill")
+            mouseMove(pill, pill.width / 2, pill.height / 2)
+            for (let i = 0; i < 5; ++i) {
+                wait(60)
+                island.jobs = Object.assign({}, jobsOf(2), { percent: 58 + i })
+                compare(findChild(island, "jobsPill"), pill)
+            }
+            compare(island.mode, "idle")
+            tryCompare(island, "mode", "peek", 350)
+            compare(island.activity, "jobs")
+        }
+
+        function test_moving_between_pills_starts_the_wait_again() {
+            const { island } = makePills({ position: 0, length: 200000000 }, true, 0)
+            settle(island)
+            const music = findChild(island, "musicPill"), timer = findChild(island, "timerPill")
+            mouseMove(music, music.width / 2, music.height / 2)
+            wait(250)
+            mouseMove(timer, timer.width / 2, timer.height / 2)
+            compare(island.pointedAt, "timer")
+            wait(250)
+            compare(island.mode, "idle")
+            tryCompare(island, "mode", "peek", 400)
+            compare(island.activity, "timer")
+            // Leaving one in time opens nothing.
+            mouseMove(stage, 2, stage.height - 2)
+            tryCompare(island, "mode", "idle")
+            settle(island)
+            mouseMove(music, music.width / 2, music.height / 2)
+            wait(150)
+            mouseMove(stage, 2, stage.height - 2)
+            wait(500)
+            compare(island.mode, "idle")
+        }
+
+        // Pausing from its peek leaves both, so that it can be played again from there. How long
+        // it has a player for is PlayerSource's (pauseTimeoutMs).
+        function test_paused_music_keeps_its_pill() {
+            const { island, fake } = makePills({ position: 0, length: 200000000 })
+            settle(island)
+            const pill = findChild(island, "musicPill"), bars = findChild(island, "pillBars")
+            compare(island.wantsLevel, true)
+            mouseMove(pill, pill.width / 2, pill.height / 2)
+            tryCompare(island, "mode", "peek", 1000)
+            island.player = Object.assign({}, fake, { playbackStatus: L.Status.Paused })
+            wait(100)
+            compare(island.mode, "peek")
+            compare(island.activity, "music")
+            mouseMove(stage, 2, stage.height - 2)
+            tryCompare(island, "mode", "idle")
+            compare(pill.visible, true)
+            compare(bars.running, false)
+            // Nothing's measured for bars that don't move.
+            compare(island.wantsLevel, false)
+            island.player = Object.assign({}, fake, { playbackStatus: L.Status.Playing })
+            tryCompare(bars, "running", true)
+            // Its peek goes with it.
+            settle(island)
+            mouseMove(pill, pill.width / 2, pill.height / 2)
+            tryCompare(island, "mode", "peek", 1000)
+            island.player = null
+            compare(island.mode, "idle")
+            compare(island.peeking, "")
+            compare(pill.visible, false)
+        }
+
+        function test_clicking_a_pill_opens_the_panel() {
+            const { island } = makePills({ position: 0, length: 200000000 }, true, 0)
+            settle(island)
+            mouseClick(findChild(island, "timerPill"))
+            compare(island.open, true)
+            // It doesn't come back as a peek.
+            compare(island.peeking, "")
+            island.open = false
+            wait(100)
+            compare(island.mode, "idle")
+        }
+
+        function test_pills_fit_whatever_else_shows_data() {
+            return [{ tag: "narrow", idleWidth: 100 }, { tag: "yours", idleWidth: 279 }, { tag: "animation", idleMode: "animation" }, { tag: "nothing", idleMode: "nothing" }]
+        }
+        function test_pills_fit_whatever_else_shows(data) {
+            const { island } = makePills({ position: 0, length: 200000000 }, true, 3)
+            if (data.idleWidth)
+                island.idleWidth = data.idleWidth
+            if (data.idleMode) {
+                island.idleAnimation = "builtin:aurora"
+                island.idleMode = data.idleMode
+            }
+            settle(island)
+            const pills = findChild(island, "activityPills")
+            compare(pills.visible, true)
+            const start = pills.mapToItem(island, 0, 0).x, end = pills.mapToItem(island, pills.width, 0).x
+            verify(start >= 12 && end <= island.width - 8, start + " to " + end + " of " + island.width)
+            if (data.idleMode === "animation") {
+                const art = findChild(island, "idleArt")
+                verify(art.mapToItem(island, art.width, 0).x <= start)
+            } else if (!data.idleMode) {
+                const row = findChild(island, "glanceRow"), ring = findChild(island, "batteryRing")
+                verify(row.mapToItem(island, row.width, 0).x <= start)
+                verify(end <= ring.mapToItem(island, 0, 0).x)
+            }
+            // The width is the same while an alert shows, and after it.
+            const idle = island.sizes.idle.w
+            island.showAlert({ kind: "volume", value: 40, muted: false }, 400)
+            tryCompare(pills, "visible", false)
+            compare(island.sizes.idle.w, idle)
+            tryCompare(island, "mode", "idle", 3000)
+            compare(island.restingRect.width, idle)
+        }
+
+        // Its size can be worked out after the alert has gone, but before the mode has changed: which
+        // comes first can change as the pointer moves onto it or off it.
+        function test_closing_an_alert_never_looks_for_it() {
+            failOnWarning(/TypeError/)
+            for (const pills of [true, false]) {
+                for (const props of [null, { position: 0, length: 200000000 }]) {
+                    const { island } = make(props, true)
+                    island.activityPills = pills
+                    island.battery = 60
+                    island.jobs = jobsOf(1)
+                    for (const alert of [{ kind: "job", ok: true, title: "Done", body: "a file", folder: "" }, { kind: "volume", value: 40, muted: false }]) {
+                        island.showAlert(alert, 150)
+                        tryCompare(island, "mode", "alert")
+                        island.jobs = jobsOf(0)
+                        tryVerify(() => island.alert === null)
+                        verify(island.mode !== "alert")
+                        verify(island.size.w > 0)
+                        // And by hand, as when one's clicked.
+                        for (const at of [[], [true], [true, false], [true, false, true]]) {
+                            island.showAlert(alert, 5000)
+                            tryCompare(island, "mode", "alert")
+                            for (const on of at) {
+                                on ? mouseMove(island, island.width / 2, 8) : mouseMove(stage, 2, stage.height - 2)
+                                tryCompare(island, "hovered", on)
+                            }
+                            island.alert = null
+                            verify(island.mode !== "alert")
+                            verify(island.size.w > 0)
+                            mouseMove(stage, 2, stage.height - 2)
+                            tryCompare(island, "hovered", false)
+                        }
+                    }
+                    island.destroy()
+                }
+            }
+        }
+
+        // Where Main.qml puts it.
+        function centre(island) {
+            island.anchors.horizontalCenter = stage.horizontalCenter
+            island.anchors.horizontalCenterOffset = Qt.binding(() => island.shift)
+            island.screenMiddle = Qt.binding(() => stage.width / 2 - island.x)
+        }
+        function middleOnScreen(item) { return item.mapToItem(stage, item.width / 2, 0).x - stage.width / 2 }
+        function settleShift(island) {
+            settle(island)
+            tryVerify(() => Math.abs(island.shift - (island.mode === "idle" ? island.idleShift : 0)) < 0.01)
+            waitForRendering(island, 100)
+        }
+
+        function test_what_stays_centred_data() {
+            const rows = []
+            for (const centered of ["island", "middle", "both"]) {
+                // More on the right, then on the left, then the same width as always.
+                rows.push({ tag: centered + ", wide right", centered: centered, idleWidth: 279, right: true, name: "" })
+                rows.push({ tag: centered + ", wide left", centered: centered, idleWidth: 100, right: false, name: "A long name for it" })
+                rows.push({ tag: centered + ", room to spare", centered: centered, idleWidth: 900, right: true, name: "" })
+            }
+            return rows
+        }
+        function test_what_stays_centred(data) {
+            const { island } = makePills(data.right ? { position: 0, length: 200000000 } : null, data.right, data.right ? 2 : 0)
+            centre(island)
+            island.idleWidth = data.idleWidth
+            island.centered = data.centered
+            if (data.name) {
+                island.kdeActivity = ({ id: "1", name: data.name, icon: "" })
+                island.glances = ({ time: true, battery: true, desktops: true, activity: true })
+                island.refreshGlance()
+            } else {
+                island.newNotifications = 3
+            }
+            settleShift(island)
+            compare(island.centring, data.centered)
+            const time = middleOnScreen(findChild(island, "glanceRow")), middle = middleOnScreen(island)
+            if (data.centered !== "middle")
+                verify(Math.abs(middle) <= 0.5, "the island is " + middle + " from the middle")
+            if (data.centered !== "island")
+                verify(Math.abs(time) <= 0.5, "the time is " + time + " from the middle")
+            if (data.centered === "middle" && data.idleWidth < 900)
+                verify(data.right ? middle > 5 : middle < -5, "the island is " + middle + " from the middle")
+            if (data.idleWidth === 900 && data.centered !== "island")
+                compare([island.width, Math.round(middle)], [900, 0])
+            // Both is only as wide as it has to be, and the middle's never wider than that.
+            compare(island.width, data.centered === "both" ? 2 * Math.max(island.idleSides.left, island.idleSides.right)
+                                  : data.centered === "middle" ? island.idleSides.left + island.idleSides.right : island.sizes.idle.w)
+            // Nothing touches, or is outside of it.
+            const row = ["glanceWorkspace", "glanceRow", "activityPills", "historyChip", "batteryRing"].map(name => findChild(island, name)).filter(i => i.visible && i.width > 0)
+            compare(row[0].mapToItem(island, 0, 0).x, 12)
+            for (let i = 1; i < row.length; ++i)
+                verify(row[i].mapToItem(island, 0, 0).x - row[i - 1].mapToItem(island, row[i - 1].width, 0).x >= 7, row[i - 1].objectName + " and " + row[i].objectName)
+            compare(Math.round(island.width - row[row.length - 1].mapToItem(island, row[row.length - 1].width, 0).x), 12)
+            // What hides it from windows goes by where it is.
+            const rect = island.restingRect
+            verify(Math.abs(rect.x - island.x) <= 1 && rect.width === island.width, rect.x + " is not " + island.x)
+        }
+
+        // Only the edges move as something comes and goes, not even by the half pixel it's rounded by.
+        function test_the_centred_time_stays_still_data() { return [{ tag: "middle" }, { tag: "both" }] }
+        function test_the_centred_time_stays_still(data) {
+            const { island } = makePills(null, false, 0)
+            centre(island)
+            island.idleWidth = 221
+            island.centered = data.tag
+            settleShift(island)
+            const row = findChild(island, "glanceRow")
+            const start = middleOnScreen(row), left = island.x, width = island.width
+            let moved = 0, leftMoved = 0, frames = 0
+            const watch = () => {
+                for (let i = 0; i < 45; ++i) {
+                    moved = Math.max(moved, Math.abs(middleOnScreen(row) - start))
+                    leftMoved = Math.max(leftMoved, Math.abs(island.x - left))
+                    ++frames
+                    wait(10)
+                }
+            }
+            island.player = stage.fakePlayer({ position: 0, length: 200000000 })
+            island.jobs = jobsOf(2)
+            island.newNotifications = 4
+            watch()
+            settleShift(island)
+            verify(island.width > width + 40, island.width + " from " + width)
+            // The left side is as it was if only the right one needed more.
+            if (data.tag === "middle")
+                verify(leftMoved <= 1, "the left edge moved " + leftMoved)
+            else
+                verify(leftMoved > 20)
+            island.player = null
+            island.jobs = jobsOf(0)
+            island.newNotifications = 0
+            watch()
+            settleShift(island)
+            compare(island.width, width)
+            verify(frames > 50 && moved < 0.05, "the time moved " + moved)
+        }
+
+        // However far out the pill is, its peek is under the pointer, so it stays.
+        function test_a_peek_reaches_its_pill_data() {
+            const rows = []
+            for (const centered of ["island", "middle", "both"]) {
+                for (const name of ["music", "timer", "jobs"])
+                    rows.push({ tag: centered + ", " + name, centered: centered, name: name })
+            }
+            return rows
+        }
+        function test_a_peek_reaches_its_pill(data) {
+            const { island } = makePills({ position: 0, length: 200000000 }, true, 1)
+            centre(island)
+            island.centered = data.centered
+            island.idleWidth = 800
+            settleShift(island)
+            const pill = findChild(island, data.name + "Pill")
+            const at = pill.mapToItem(stage, pill.width - 2, pill.height / 2)
+            verify(at.x - stage.width / 2 > 200, "it's only " + (at.x - stage.width / 2) + " out")
+            const modes = []
+            island.modeChanged.connect(() => modes.push(island.mode))
+            mouseMove(stage, at.x, at.y)
+            tryCompare(island, "mode", "peek", 1500)
+            wait(1300)
+            compare(modes, ["peek"])
+            compare(island.activity, data.name)
+            // In the middle of the screen, whatever the idle one was.
+            settleShift(island)
+            verify(Math.abs(middleOnScreen(island)) <= 0.5)
+            verify(at.x < island.x + island.width)
+            mouseMove(stage, 2, stage.height - 2)
+            tryCompare(island, "mode", "idle")
+            compare(island.peekReach, 0)
+            settleShift(island)
+        }
+
+        function test_centring_other_things_data() {
+            const rows = []
+            for (const centered of ["middle", "both"]) {
+                rows.push({ tag: centered + ", animation", centered: centered, idleMode: "animation" })
+                rows.push({ tag: centered + ", event", centered: centered, event: true })
+            }
+            return rows
+        }
+        function test_centring_other_things(data) {
+            const { island } = makePills({ position: 0, length: 200000000 }, true, 1)
+            centre(island)
+            island.centered = data.centered
+            let what
+            if (data.event) {
+                island.now = () => new Date(2026, 9, 23, 14, 48)
+                island.calendar = { upNext: () => [{ title: "A meeting with a name that's much too long to fit", start: new Date(2026, 9, 23, 15, 0), end: new Date(2026, 9, 23, 16, 0), allDay: false, link: "https://meet.google.com/abc" }] }
+                island.glances = Object.assign({ events: true }, island.glances)
+                island.refreshGlance()
+                compare(island.glance.kind, "event")
+                what = findChild(island, "glanceRow")
+            } else {
+                island.idleAnimation = "builtin:aurora"
+                island.idleMode = "animation"
+                what = findChild(island, "idleArt")
+            }
+            settleShift(island)
+            verify(Math.abs(middleOnScreen(what)) <= 1, "it's " + middleOnScreen(what) + " from the middle")
+            const pills = findChild(island, "activityPills")
+            verify(what.mapToItem(island, 0, 0).x >= 0)
+            verify(what.mapToItem(island, what.width, 0).x <= pills.mapToItem(island, 0, 0).x)
+            if (data.centered === "both")
+                verify(Math.abs(middleOnScreen(island)) <= 0.5)
+        }
+
+        // The button takes its room from the name, with or without pills and wherever it's centred.
+        function test_a_long_event_leaves_room_for_join_data() {
+            const rows = []
+            for (const centered of ["island", "middle", "both"]) {
+                for (const pills of [true, false])
+                    rows.push({ tag: centered + (pills ? " with pills" : ""), centered: centered, pills: pills })
+            }
+            return rows
+        }
+        function test_a_long_event_leaves_room_for_join(data) {
+            const { island } = makePills(data.pills ? { position: 0, length: 200000000 } : null, data.pills, data.pills ? 1 : 0)
+            centre(island)
+            island.centered = data.centered
+            island.now = () => new Date(2026, 9, 23, 14, 48)
+            island.calendar = { upNext: () => [{ title: "A meeting with a name that's much too long to fit", start: new Date(2026, 9, 23, 15, 0), end: new Date(2026, 9, 23, 16, 0), allDay: false, link: "https://meet.google.com/abc" }] }
+            island.glances = Object.assign({ events: true }, island.glances)
+            island.refreshGlance()
+            settleShift(island)
+            const row = findChild(island, "glanceRow")
+            compare(findChild(island, "glanceJoin").visible, true)
+            verify(findChild(island, "glanceTitle").truncated)
+            verify(findChild(island, "glanceTitle").width > 60)
+            const start = row.mapToItem(island, 0, 0).x, end = row.mapToItem(island, row.width, 0).x
+            verify(start >= 5, "starts at " + start)
+            const limit = data.pills ? findChild(island, "activityPills").mapToItem(island, 0, 0).x : island.width - 5
+            verify(end <= limit, "ends at " + end + " of " + limit)
+        }
+
+        // Nothing goes off the screen: without the room, it's the island that's centred.
+        function test_without_room_the_island_is_centred() {
+            const { island } = makePills({ position: 0, length: 200000000 }, true, 1)
+            centre(island)
+            for (const centered of ["middle", "both"]) {
+                island.centered = centered
+                island.idleWidth = 300
+                compare(island.centring, centered)
+                island.idleWidth = stage.width
+                compare(island.centring, "island")
+                compare(island.idleShift, 0)
+            }
+        }
+
+        function test_without_pills_they_take_turns_as_before() {
+            const { island } = make({ position: 0, length: 200000000 }, true)
+            compare(island.activityPills, false)
+            compare(island.mode, "compact")
+            compare(island.activities, ["music", "timer"])
+            compare(findChild(island, "musicPill").visible, false)
+            compare(island.activityPillsWidth, 0)
+            // And paused music has no turn.
+            island.player = Object.assign({}, island.player, { playbackStatus: L.Status.Paused })
+            compare(island.activities, ["timer"])
+        }
+
         function test_website_icon_stands_in_for_a_cover() {
             const { island } = make({ position: 0, length: 200000000, iconName: "zen-icon" })
             // Every cover there is: on the pill, the Home card, the Music page and the one that flies between them.
@@ -1835,7 +2291,7 @@ Item {
         function test_bars_follow_sound_level() {
             const { island } = make({})
             compare(island.wantsLevel, true)
-            const bar = findChild(island, "bar1")
+            const bar = findChild(findChild(island, "bars"), "bar1")
             island.audioLevel = 0
             tryCompare(bar, "height", 3 * findChild(island, "bars").grow)
             island.audioLevel = 1

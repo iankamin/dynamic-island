@@ -561,6 +561,9 @@ Window {
     Island {
         id: island
         anchors.horizontalCenter: parent.horizontalCenter
+        anchors.horizontalCenterOffset: shift
+        screenMiddle: root.width / 2 - x
+        centered: prefs.idle.centered
         // The pill floats a little below the screen edge. Below notifications, everything floats.
         y: 6 * island.pillAmount + lowered
         displaced: stack.count > 0
@@ -596,6 +599,7 @@ Window {
         onBlurBehindChanged: root.updateBlur()
         audioLevel: prefs.style.liveBars ? soundSource.outputLevel : -1
         pillLyrics: prefs.behaviour.pillLyrics
+        activityPills: prefs.behaviour.activityPills
         coverTinted: coverColor.valid
         coverTint: coverColor.valid ? coverColor.color : "transparent"
         timer: timerModel

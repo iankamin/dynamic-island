@@ -143,6 +143,42 @@ TestCase {
         }
     }
 
+    function test_what_stays_centred() {
+        const { prefs, win } = make()
+        const find = name => findChild(win.contentItem, name)
+        compare(prefs.idle.centered, "island")
+        compare(find("centering-island").checked, true)
+        const hints = [find("centeringHint").text]
+        for (const key of ["middle", "both"]) {
+            const button = find("centering-" + key)
+            button.toggle()
+            button.toggled()
+            compare(prefs.idle.centered, key)
+            compare(button.checked, true)
+            hints.push(find("centeringHint").text)
+        }
+        compare(new Set(hints).size, 3)
+        prefs.idle.centered = "island"
+    }
+
+    function test_activity_pills() {
+        const { prefs, win } = make()
+        win.page = 2
+        const find = name => findChild(win.contentItem, name)
+        const box = find("activityPillsSwitch")
+        prefs.behaviour.activityPills = true
+        compare(box.checked, true)
+        // What's only for taking turns.
+        compare(find("cycleSlider").enabled, false)
+        compare(find("pillLyricsSwitch").enabled, false)
+        box.toggle()
+        box.toggled()
+        compare(prefs.behaviour.activityPills, false)
+        compare(find("cycleSlider").enabled, true)
+        compare(find("pillLyricsSwitch").enabled, true)
+        prefs.behaviour.activityPills = true
+    }
+
     function test_notification_host() {
         const { prefs, win } = make()
         const find = name => findChild(win.contentItem, name)

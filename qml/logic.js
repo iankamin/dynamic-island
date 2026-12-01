@@ -580,6 +580,19 @@ function endsRoom(left, middle, ring, gap) {
     return Math.ceil(12 + left + (middle > 0 ? gap + middle : 0) + (ring > 0 ? gap + ring : 0) + 12)
 }
 
+// What can stay in the middle of the screen while the island is idle.
+var CENTERING = [
+    { key: "island", label: "The island", hint: "The time, or whatever else is in its middle, moves over when one side needs the room." },
+    { key: "middle", label: "The time, or whatever's in the middle", hint: "Each side is as wide as it needs to be, so the island itself can be off-centre." },
+    { key: "both", label: "Both", hint: "Both sides are as wide as the wider one." }
+]
+
+// How far the idle pill reaches to either side of the centre of what's in its middle: half its
+// usual width (base), or more if what's at that end needs it.
+function idleSides(base, middle, left, right) {
+    return { left: Math.ceil(Math.max(base / 2, middle / 2 + left)), right: Math.ceil(Math.max(base / 2, middle / 2 + right)) }
+}
+
 // Where something goes to be in the middle of width, but left and right clear of its ends. Without
 // room for both, it's clear of the left one.
 function middleX(width, size, left, right) {
@@ -732,7 +745,7 @@ function clipRows(items, query, kind) {
 // The first-run tour, one card per step.
 var TOUR = [
     { icon: "input-keyboard", title: "Open the panel", body: "Click the island, or press Meta+N from anywhere. Esc or Meta+N closes it." },
-    { icon: "input-touchpad", title: "Gestures on the pill", body: "Swipe sideways to switch turns; scroll for volume. Middle-click plays or pauses." },
+    { icon: "input-touchpad", title: "Music, timers and downloads", body: "Point at one's small pill to see more. Scroll for volume; middle-click plays or pauses." },
     { icon: "configure", title: "Quick menu and settings", body: "Right-click for timers, do not disturb or hiding. The gear in the panel opens Settings." }
 ]
 

@@ -382,6 +382,7 @@ QQC.ApplicationWindow {
                         onMoved: v => win.prefs.shape.idleWidth = v
                     }
                     SliderRow {
+                        enabled: !win.prefs.behaviour.activityPills
                         Kirigami.FormData.label: "Width with music or timer:"
                         from: 160; to: 420; suffix: " px"
                         value: win.prefs.shape.compactWidth
@@ -418,13 +419,30 @@ QQC.ApplicationWindow {
                 title: "Behaviour"
                 Kirigami.FormLayout {
                     Layout.fillWidth: true
+                    QQC.CheckBox {
+                        objectName: "activityPillsSwitch"
+                        Kirigami.FormData.label: "Music, timer and jobs:"
+                        text: "Show as small pills on the idle island"
+                        checked: win.prefs.behaviour.activityPills
+                        onToggled: win.prefs.behaviour.activityPills = checked
+                    }
+                    QQC.Label {
+                        Layout.maximumWidth: 420
+                        text: "Point at one to see more. When this is off, they take the idle island's place in turn, and music shows its title and lyrics there."
+                        wrapMode: Text.Wrap
+                        opacity: 0.7
+                        font: Kirigami.Theme.smallFont
+                    }
                     SliderRow {
+                        objectName: "cycleSlider"
+                        enabled: !win.prefs.behaviour.activityPills
                         Kirigami.FormData.label: "Switch music and timer every:"
                         from: 3; to: 30; suffix: " s"
                         value: win.prefs.behaviour.cycleSeconds
                         onMoved: v => win.prefs.behaviour.cycleSeconds = v
                     }
                     SliderRow {
+                        enabled: !win.prefs.behaviour.activityPills
                         Kirigami.FormData.label: "After a swipe, hold for:"
                         from: 5; to: 60; suffix: " s"
                         value: win.prefs.behaviour.swipeHoldSeconds
@@ -452,7 +470,7 @@ QQC.ApplicationWindow {
                     QQC.CheckBox {
                         objectName: "pillLyricsSwitch"
                         text: "Show the line being sung in place of the title on the pill"
-                        enabled: win.prefs.behaviour.lyrics
+                        enabled: win.prefs.behaviour.lyrics && !win.prefs.behaviour.activityPills
                         checked: win.prefs.behaviour.pillLyrics
                         onToggled: win.prefs.behaviour.pillLyrics = checked
                     }
@@ -771,6 +789,29 @@ QQC.ApplicationWindow {
                             onToggled: win.prefs.idle.mode = modelData.key
                         }
                     }
+                    QQC.ButtonGroup { id: centeringGroup }
+                    Repeater {
+                        model: L.CENTERING
+                        delegate: QQC.RadioButton {
+                            required property var modelData
+                            required property int index
+                            objectName: "centering-" + modelData.key
+                            Kirigami.FormData.label: index === 0 ? "Keep centred:" : ""
+                            text: modelData.label
+                            QQC.ButtonGroup.group: centeringGroup
+                            checked: win.prefs.idle.centered === modelData.key
+                            onToggled: win.prefs.idle.centered = modelData.key
+                        }
+                    }
+                    QQC.Label {
+                        objectName: "centeringHint"
+                        Layout.maximumWidth: 420
+                        text: (L.CENTERING.find(c => c.key === win.prefs.idle.centered) || L.CENTERING[0]).hint
+                        wrapMode: Text.Wrap
+                        opacity: 0.7
+                        font: Kirigami.Theme.smallFont
+                    }
+                    Item { Kirigami.FormData.isSection: true }
                     // As on the island, from left to right.
                     QQC.CheckBox {
                         objectName: "idleActivity"

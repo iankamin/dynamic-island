@@ -10,13 +10,13 @@ QtObject {
     readonly property var defaults: ({
         style: { look: "notch", accent: "#0a84ff", coverTint: true, liveBars: true, theme: "dark", translucent: false, color: "", opacity: -1 },
         shape: { height: 32, idleWidth: 180, compactWidth: 260, radius: 12, ears: 8 },
-        behaviour: { cycleSeconds: 6, swipeHoldSeconds: 15, pausedMinutes: 5, openOnHover: false, coverLookup: true, lyrics: true, pillLyrics: true, lyricSourcesOff: [],
+        behaviour: { activityPills: true, cycleSeconds: 6, swipeHoldSeconds: 15, pausedMinutes: 5, openOnHover: false, coverLookup: true, lyrics: true, pillLyrics: true, lyricSourcesOff: [],
                      closeOnFocusLost: false, plasmaClipboard: true, idleScroll: true, dodgeWindows: false, revealDelay: 300 },
         weather: { city: "", latitude: 0, longitude: 0, fahrenheit: false },
         quickButtons: { hidden: [] },
         panel: { time: true, date: true },
         show: { levels: true, notifications: true, privacy: true, devices: true, meetings: true, power: true, jobs: true },
-        idle: { mode: "glances", events: true, battery: true, time: true, weather: true, updates: false, todo: true, activity: true, desktops: true, volumes: true, animateOnHoverOnly: true, lineHeight: 0 },
+        idle: { mode: "glances", centered: "island", events: true, battery: true, time: true, weather: true, updates: false, todo: true, activity: true, desktops: true, volumes: true, animateOnHoverOnly: true, lineHeight: 0 },
         history: { save: true, days: 7, system: true, apps: true, others: true, off: [] },
         fullScreen: { levels: true, jobs: true, privacy: true, devices: true, power: true, allNotifications: false, urgent: [] }
     })
@@ -71,6 +71,8 @@ QtObject {
         property bool lyrics: prefs.defaults.behaviour.lyrics
         // The pill shows the line being sung instead of the title.
         property bool pillLyrics: prefs.defaults.behaviour.pillLyrics
+        // Music, the timer and jobs as small pills on the idle island, instead of in its place.
+        property bool activityPills: prefs.defaults.behaviour.activityPills
         // Lyrics sources turned off in Settings, by name (L.lyricSources).
         property var lyricSourcesOff: prefs.defaults.behaviour.lyricSourcesOff
         // The first-run tour has been seen or skipped.
@@ -111,6 +113,8 @@ QtObject {
         location: prefs.location
         category: "idle"
         property string mode: prefs.defaults.idle.mode
+        // What stays in the middle of the screen, a key from L.CENTERING.
+        property string centered: prefs.defaults.idle.centered
         property bool events: prefs.defaults.idle.events
         property bool battery: prefs.defaults.idle.battery
         property bool time: prefs.defaults.idle.time

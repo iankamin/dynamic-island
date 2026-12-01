@@ -923,6 +923,14 @@ TestCase {
         compare(L.middleX(100, 40, 50, 40), 50)
     }
 
+    function test_idle_sides() {
+        // Half the usual width, unless an end needs more.
+        compare(L.idleSides(280, 40, 100, 60), { left: 140, right: 140 })
+        compare(L.idleSides(280, 40, 100, 160), { left: 140, right: 180 })
+        compare(L.idleSides(100, 40.5, 90, 60), { left: 111, right: 81 })
+        compare(L.CENTERING.map(c => c.key), ["island", "middle", "both"])
+    }
+
     function test_player_icon() {
         const zen = { iconName: "zen-icon", desktopEntry: "zen" }
         compare(L.playerIcon(zen, "file:///site.png"), "file:///site.png")

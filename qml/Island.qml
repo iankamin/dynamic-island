@@ -46,7 +46,7 @@ Item {
     readonly property real blurRadius: notch.r
     // The speakers' level (0..1) for the bars, or -1; wantsLevel says when it's needed.
     property real audioLevel: -1
-    readonly property bool wantsLevel: playing && mode === "compact" && activity === "music"
+    readonly property bool wantsLevel: playing && (activityPills ? mode === "idle" : mode === "compact" && activity === "music")
     // The current lyric line takes the title's place on the pill. wantsLyrics says when lyrics
     // are worth asking for; LyricsSource does the asking (and only then).
     property bool pillLyrics: true
@@ -96,6 +96,10 @@ Item {
     // The amber chip only joins the glances: an animation or an empty pill stays as it is.
     readonly property bool showHistoryChip: mode === "idle" && idleMode === "glances" && newNotifications > 0
     readonly property real historyChipWidth: showHistoryChip ? historyChip.width + 8 : 0
+    readonly property real activityPillsWidth: activityPills && goingOn.length > 0 ? activityRow.implicitWidth + 8 : 0
+    // Beside what's at the right end: the battery ring is outside of this.
+    readonly property real chipsWidth: indicatorWidth + historyChipWidth + activityPillsWidth
+    readonly property bool showsBattery: idleMode === "glances" && glance.kind === "clock" && !!glance.showBattery
     signal notificationsLeft()
     // While the island hosts notifications (see HomePanel).
     property var liveNotes: ({})
@@ -118,7 +122,44 @@ Item {
     readonly property bool hovered: hover.hovered
     // Not named `state`: Item already has a `state` property.
     readonly property bool timerActive: timer !== null && (timer.running || timer.paused)
-    readonly property var activities: L.activities(island.playing, timerActive, jobs.count > 0)
+    // Music, the timer and jobs take over the closed pill in turn. With activityPills, the idle one
+    // stays, and each is a small pill at its right end; pointing at one for peekDelay opens its peek.
+    property bool activityPills: false
+    property int peekDelay: 400
+    // A small pill isn't in the way, so paused music keeps its own for as long as it keeps its player.
+    readonly property var goingOn: L.activities(activityPills ? player !== null : playing, timerActive, jobs.count > 0)
+    onGoingOnChanged: if (!goingOn.includes(peeking)) peeking = ""
+    // The pill the pointer's on, and the one whose peek is open until the pointer leaves the island.
+    property string pointedAt: ""
+    property Item pointedItem: null
+    property string peeking: ""
+    onPeekingChanged: if (peeking === "") peekReach = 0
+    // How far from the middle of the screen that pill reaches. Its peek does too, with some to spare:
+    // if the pointer was outside it, it would close as soon as it opened, over and over.
+    property real peekReach: 0
+    function pointAt(name, on, item) {
+        if (on) {
+            pointedItem = item
+            pointedAt = name
+        } else if (pointedAt === name) {
+            pointedAt = ""
+            pointedItem = null
+        }
+    }
+    onPointedAtChanged: pointedAt !== "" ? peekTimer.restart() : peekTimer.stop()
+    Timer {
+        id: peekTimer
+        interval: island.peekDelay
+        onTriggered: {
+            if (island.mode !== "idle" || !island.goingOn.includes(island.pointedAt) || !island.pointedItem)
+                return
+            const from = island.pointedItem.mapToItem(island, 0, 0).x - (island.width / 2 - island.shift)
+            island.peekReach = Math.ceil(Math.max(Math.abs(from), Math.abs(from + island.pointedItem.width))) + 12
+            island.peeking = island.pointedAt
+        }
+    }
+    readonly property var activities: !activityPills ? goingOn
+                                    : hovered && goingOn.includes(peeking) ? [peeking] : []
     property int current: 0
     readonly property string activity: activities.length > 0 ? activities[current % activities.length] : ""
     property int cycleInterval: 6000
@@ -215,10 +256,11 @@ Item {
     property real lowered: 0
     // Where the closed pill is when it isn't hidden.
     readonly property rect restingRect: {
-        const w = activities.length > 0 ? sizes.compact.w : sizes.idle.w
+        const w = !activityPills && activities.length > 0 ? sizes.compact.w : sizes.idle.w
         // From the parent's middle, where Main.qml centres it: its own x wavers while it changes size.
         const middle = parent ? parent.width / 2 : x + width / 2
-        return Qt.rect(Math.round(middle - w / 2), y - lowered, w, barHeight)
+        const shifted = w === sizes.idle.w && (activityPills || activities.length === 0) ? idleShift : 0
+        return Qt.rect(Math.round(middle + shifted - w / 2), y - lowered, w, barHeight)
     }
     // A full-screen app hides it in its own way, without the edge.
     readonly property bool dodging: dodge && !coveredByFullScreen && L.windowBehind(windowsBehind, restingRect)
@@ -455,13 +497,19 @@ Item {
         openedByKeyboard = true
         open = true
     }
-    onHoveredChanged: if (open && hovered) touched = true
+    onHoveredChanged: {
+        if (open && hovered)
+            touched = true
+        if (!hovered)
+            peeking = ""
+    }
     onOpenChanged: {
         if (!open) {
             openedByKeyboard = false
             touched = false
         }
         if (open) {
+            peeking = ""
             alert = null
             menuOpen = false
         } else {
@@ -504,7 +552,9 @@ Item {
     readonly property bool cyclePaused: swipePause.running
     property int wheelAccum: 0
     property bool swipeUsed: false
-    readonly property string mode: L.islandState(activities.length > 0, hovered, open, alert !== null, menuOpen, tourActive)
+    // With activityPills there's only ever the peek, never the closed pill of one, not even for a
+    // moment as the pointer leaves.
+    readonly property string mode: L.islandState(activities.length > 0, hovered || activityPills, open, alert !== null, menuOpen, tourActive)
     readonly property bool playing: player !== null && player.playbackStatus === L.Status.Playing
 
     // Between what's at the ends of the idle pill and what's in its middle.
@@ -512,22 +562,46 @@ Item {
     // Not whether their row is visible: that's also off while the pill changes to something else,
     // which would change its width on the way.
     readonly property bool showsWorkspace: idleMode === "glances" && glance.kind === "clock" && (!!glance.showActivity || !!glance.showDesktops)
-    readonly property var sizes: ({
-        idle: { w: Math.max(idleMode === "glances" ? L.workspaceRoom(glance, activityNameWidth, pagerDesktops, volumeOutputs.length, closedScale) : 0,
-                    // Only the clock's row has a width of its own; the other glances' titles follow the pill's.
-                    idleMode === "glances" && glance.kind === "clock" && !showsWorkspace ? L.clockRoom(glanceRow.implicitWidth, glance.showBattery ? chipHeight : 0, px(10)) : 0,
-                    showsWorkspace ? L.endsRoom(workspaceRow.implicitWidth, glanceRow.implicitWidth, glance.showBattery ? chipHeight : 0, endGap) : 0,
-                    idleMode !== "glances" ? idleWidth
+    // Its usual width, without what's at its right end.
+    readonly property real idleBase: idleMode !== "glances" ? idleWidth
                     : glance.kind === "event" ? Math.max(idleWidth, px(glance.link ? 290 : 230))
                     : glance.kind === "todo" ? Math.max(idleWidth, px(250))
                     : glance.kind === "deviceLow" ? Math.max(idleWidth, px(230))
                     : glance.kind === "batteryLow" ? Math.max(idleWidth, px(150))
                     : glance.kind === "clock" && glance.showBattery && glance.showTime && glance.showWeather ? Math.max(idleWidth, px(200)) + updateCounts * px(44)
                     : glance.kind === "clock" ? idleWidth + updateCounts * px(44)
-                    : idleWidth) + indicatorWidth + historyChipWidth, h: barHeight, r: cornerRadius },
+                    : idleWidth
+    // What stays in the middle of the screen while it's idle (L.CENTERING): the island, what's in
+    // its middle, or both. Without the room for the others on the screen, it's the island.
+    property string centered: "island"
+    readonly property string centring: centered !== "island" && parent && 2 * (Math.max(idleSides.left, idleSides.right) + earSize) <= parent.width ? centered : "island"
+    // Anything but the clock fills the usual width.
+    readonly property var idleSides: idleMode === "glances" && glance.kind === "clock"
+        ? L.idleSides(idleWidth, glanceRow.implicitWidth, 12 + (showsWorkspace ? workspaceRow.implicitWidth + endGap : 0),
+                      12 + chipsWidth + (showsBattery ? chipHeight + endGap : 0))
+        : L.idleSides(idleBase, idleBase, 0, chipsWidth)
+    readonly property real idleShift: centring === "middle" ? (idleSides.right - idleSides.left) / 2 : 0
+    // How far right of the middle of the screen its own middle is (Main.qml puts it there). It
+    // changes just as the width does, so that only the edges that should move do.
+    property real shift: mode === "idle" ? idleShift : 0
+    Behavior on shift { NumberAnimation { duration: island.tucked ? 260 : 350; easing.type: island.tucked ? Easing.InCubic : Easing.OutBack; easing.overshoot: 1.2 } }
+    // The middle of the screen, in the island's coordinates. Main.qml works it out from where the
+    // island is, as that's rounded to whole pixels: what's kept there would shake as the width changes.
+    property real screenMiddle: width / 2 - shift
+    readonly property real artLeft: centring === "both" ? chipsWidth : 0
+    readonly property real artRight: centring === "island" ? activityPillsWidth : chipsWidth
+    readonly property var sizes: ({
+        idle: { w: centring === "middle" ? idleSides.left + idleSides.right
+                 : centring === "both" ? 2 * Math.max(idleSides.left, idleSides.right)
+                 : Math.max(idleMode === "glances" ? L.workspaceRoom(glance, activityNameWidth, pagerDesktops, volumeOutputs.length, closedScale) : 0,
+                    // Only the clock's row has a width of its own; the other glances' titles follow the pill's.
+                    idleMode === "glances" && glance.kind === "clock" && !showsWorkspace ? L.clockRoom(glanceRow.implicitWidth, glance.showBattery ? chipHeight : 0, px(10)) : 0,
+                    showsWorkspace ? L.endsRoom(workspaceRow.implicitWidth, glanceRow.implicitWidth, glance.showBattery ? chipHeight : 0, endGap) : 0,
+                    idleBase) + chipsWidth, h: barHeight, r: cornerRadius },
         compact: { w: compactPillWidth + indicatorWidth, h: barHeight, r: cornerRadius },
         // Music is wider for its previous / play-pause / next buttons.
-        peek: activity === "jobs" ? { w: Object.keys(jobControls).length > 0 ? 420 : 360, h: 22 + jobRows * 42, r: 20 } : { w: activity === "music" ? 390 : 330, h: 60, r: 20 },
+        peek: { w: Math.max(2 * peekReach, activity === "jobs" ? (Object.keys(jobControls).length > 0 ? 420 : 360) : activity === "music" ? 390 : 330),
+                h: activity === "jobs" ? 22 + jobRows * 42 : 60, r: 20 },
         // 14 + 18: panelLoader's top and bottom margins.
         tour: { w: 420, h: 116, r: 26 },
         menu: { w: 290, h: 16 + menuRows.length * 36, r: 22 },
@@ -538,7 +612,8 @@ Item {
     property real sliverWidth: 120
     readonly property bool closedMode: mode === "idle" || mode === "compact" || mode === "peek"
     readonly property bool tucked: (coveredByFullScreen || displaced || (dodging && !revealed && !lingering)) && closedMode
-    readonly property var size: mode === "alert" ? L.alertSize(alert.kind, barHeight, cornerRadius, alert)
+    // A closing alert can be gone before the mode changes; the size is worked out again when it does.
+    readonly property var size: mode === "alert" ? (alert !== null ? L.alertSize(alert.kind, barHeight, cornerRadius, alert) : sizes.idle)
                               : tucked ? { w: sliverWidth, h: 0, r: 6 }
                               : sizes[mode]
     // In front of the full-screen app while it has something to show, until it has folded away.
@@ -871,11 +946,13 @@ Item {
             height: island.chipHeight
             visible: island.idleMode === "glances" && island.glance.kind !== "none"
             anchors.verticalCenter: parent.verticalCenter
-            // Beside the Activity and desktops it's in the very middle, or as near as the two ends leave room for.
-            x: island.showsWorkspace
+            // Kept in the middle of the screen, or of the island. There,
+            // beside the Activity and desktops it's in the very middle, or as near as the two ends leave room for.
+            x: island.centring !== "island" ? island.screenMiddle - width / 2
+                : island.showsWorkspace
                 ? L.middleX(parent.width, width, 12 + workspaceRow.width + island.endGap,
-                            12 + island.indicatorWidth + island.historyChipWidth + (batteryRing.visible ? batteryRing.width + island.endGap : 0))
-                : (parent.width - width - island.indicatorWidth - island.historyChipWidth) / 2 - (batteryRing.visible ? island.px(10) : 0)
+                            12 + island.chipsWidth + (batteryRing.visible ? batteryRing.width + island.endGap : 0))
+                : (parent.width - width - island.chipsWidth) / 2 - (batteryRing.visible ? island.px(10) : 0)
             spacing: island.px(7)
             readonly property string kind: island.glance.kind
             readonly property color tint: kind === "event" ? palette.accent : kind === "batteryLow" || kind === "deviceLow" ? "#ff6b6b" : palette.windowText
@@ -922,7 +999,8 @@ Item {
             PillText {
                 objectName: "glanceTitle"
                 visible: parent.kind !== "clock"
-                width: Math.min(implicitWidth, island.width - island.px(110) - island.historyChipWidth)
+                width: Math.min(implicitWidth, (island.centring !== "island" ? island.idleBase : island.width - island.historyChipWidth - island.activityPillsWidth) - island.px(110)
+                                - (glanceJoin.wanted ? glanceJoin.width + parent.spacing : 0))
                 text: island.glance.title || ""
                 color: parent.kind === "batteryLow" || parent.kind === "deviceLow" ? "#ff8a8a" : palette.windowText
                 font.weight: Font.DemiBold
@@ -937,8 +1015,10 @@ Item {
             }
 
             Rectangle {
+                id: glanceJoin
                 objectName: "glanceJoin"
-                visible: parent.kind === "event" && !!island.glance.link && island.glances.meetings !== false
+                readonly property bool wanted: parent.kind === "event" && !!island.glance.link && island.glances.meetings !== false
+                visible: wanted
                 anchors.verticalCenter: parent.verticalCenter
                 width: joinText.implicitWidth + 20
                 height: island.chipHeight
@@ -1098,7 +1178,7 @@ Item {
         Shape {
             id: batteryRing
             objectName: "batteryRing"
-            visible: island.idleMode === "glances" && island.glance.kind === "clock" && !!island.glance.showBattery
+            visible: island.showsBattery
             anchors.verticalCenter: parent.verticalCenter
             anchors.right: parent.right
             anchors.rightMargin: 12 + island.indicatorWidth
@@ -1197,8 +1277,8 @@ Item {
             objectName: "idleArt"
             visible: island.idleMode === "animation" && island.idleAnimation.startsWith("builtin:")
             anchors.fill: parent
-            anchors.leftMargin: 10
-            anchors.rightMargin: 10
+            anchors.leftMargin: 10 + island.artLeft
+            anchors.rightMargin: 10 + island.artRight
             name: visible ? island.idleAnimation.slice(8) : ""
             playing: visible && !island.userIdle && (!island.animateOnHoverOnly || island.hovered)
         }
@@ -1207,7 +1287,8 @@ Item {
             objectName: "idleAnimation"
             visible: island.idleMode === "animation" && !island.idleAnimation.startsWith("builtin:")
             anchors.centerIn: parent
-            width: island.width - 24
+            anchors.horizontalCenterOffset: (island.artLeft - island.artRight) / 2
+            width: island.width - 24 - island.artLeft - island.artRight
             height: island.height - 8
             fillMode: Image.PreserveAspectFit
             source: visible ? island.idleAnimation : ""
@@ -1276,6 +1357,106 @@ Item {
         }
     }
 
+
+    // As tall as the island, so that it's easy to point at. Clicks go to the island.
+    component ActivityPill: Item {
+        id: activityPill
+        property string name
+        property color tint: Qt.rgba(palette.windowText.r, palette.windowText.g, palette.windowText.b, 0.14)
+        default property alias content: pillContent.data
+        objectName: name + "Pill"
+        visible: island.activityPills && island.goingOn.includes(name)
+        width: pillContent.implicitWidth + 12
+        height: island.barHeight
+        HoverHandler {
+            id: pillHover
+            cursorShape: Qt.PointingHandCursor
+            onHoveredChanged: island.pointAt(activityPill.name, hovered, activityPill)
+        }
+        Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width
+            height: island.chipHeight
+            radius: height / 2
+            color: pillHover.hovered ? Qt.rgba(parent.tint.r, parent.tint.g, parent.tint.b, Math.min(1, parent.tint.a + 0.12)) : parent.tint
+            Behavior on color { ColorAnimation { duration: 120 } }
+            Row {
+                id: pillContent
+                anchors.centerIn: parent
+                height: parent.height
+                spacing: 4
+            }
+        }
+    }
+
+    // What's going on, left of the notifications and the battery ring. They're always the same
+    // three: a list of them would be made again each time the jobs change, every second, and
+    // pointing at one would start over.
+    Slide {
+        shown: island.mode === "idle"
+
+        Row {
+            id: activityRow
+            objectName: "activityPills"
+            anchors.right: parent.right
+            anchors.rightMargin: 12 + island.chipsWidth - island.activityPillsWidth + (island.showsBattery ? island.chipHeight + 8 : 0)
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 6
+
+            ActivityPill {
+                name: "music"
+                Bars {
+                    objectName: "pillBars"
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: island.chipHeight - 6
+                    grow: height / 14
+                    running: island.playing && island.mode === "idle"
+                    level: island.audioLevel
+                    color: island.coverTinted ? island.coverTint : palette.brightText
+                }
+            }
+            ActivityPill {
+                name: "timer"
+                Kirigami.Icon {
+                    roundToIconSize: false
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: island.fit(12)
+                    height: island.fit(12)
+                    source: "chronometer"
+                    color: island.timerTint
+                    isMask: true
+                }
+                PillText {
+                    objectName: "timerPillText"
+                    text: island.timerText
+                    color: island.timerTint
+                    font.weight: Font.DemiBold
+                    font.features: { "tnum": 1 }
+                }
+            }
+            ActivityPill {
+                name: "jobs"
+                // Text in the accent can be too dark to read on this, so only the tile has it.
+                tint: Qt.rgba(palette.accent.r, palette.accent.g, palette.accent.b, 0.5)
+                Kirigami.Icon {
+                    roundToIconSize: false
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: island.fit(10)
+                    height: island.fit(10)
+                    source: "download-symbolic"
+                    color: palette.windowText
+                    isMask: true
+                }
+                PillText {
+                    objectName: "jobsPillText"
+                    text: (island.jobs.count > 1 ? island.jobs.count + " · " : "") + island.jobs.percent + "%"
+                    color: palette.windowText
+                    font.weight: Font.DemiBold
+                    font.features: { "tnum": 1 }
+                }
+            }
+        }
+    }
 
     Slide {
         shown: island.showMusic
