@@ -92,6 +92,127 @@ Item {
             return { shown: shown, count: n, percent: 57 }
         }
 
+        function test_job_controls() {
+            const { island } = make(null)
+            const asked = []
+            island.jobControlled.connect((id, action) => asked.push(id + " " + action))
+            island.jobs = { shown: [{ id: "3", startMs: 0, title: "Copying", percent: 5 }, { id: "4", startMs: 0, title: "Copying", percent: 5 }], count: 2, percent: 5 }
+            tryCompare(island, "activity", "jobs")
+            mouseMove(island, 10, 10)
+            tryCompare(island, "mode", "peek")
+            // Without the helper widget there are none, and the row is as it was.
+            compare(findChild(island, "jobPause0").visible, false)
+            compare(findChild(island, "jobCancel0").visible, false)
+            compare(island.size.w, 360)
+            island.jobControls = { "3": { canPause: true, canCancel: true, paused: false }, "4": { canPause: false, canCancel: true, paused: false } }
+            tryCompare(island, "width", 420)
+            const pause = findChild(island, "jobPause0")
+            compare(pause.visible, true)
+            compare(findChild(island, "jobPause1").visible, false)
+            mouseClick(pause)
+            compare(asked, ["3 pause"])
+            // The list is a new one every second; a click isn't lost to that.
+            mousePress(pause)
+            island.jobs = { shown: [{ id: "3", startMs: 0, title: "Copying", percent: 6 }, { id: "4", startMs: 0, title: "Copying", percent: 6 }], count: 2, percent: 6 }
+            compare(findChild(island, "jobPause0"), pause)
+            mouseRelease(pause)
+            compare(asked.length, 2)
+            island.jobControls = { "3": { canPause: true, canCancel: true, paused: true } }
+            compare(pause.iconName, "media-playback-start")
+            mouseClick(pause)
+            mouseClick(findChild(island, "jobCancel0"))
+            compare(asked.slice(2), ["3 resume", "3 cancel"])
+            compare(findChild(island, "jobCancel1").visible, false)
+        }
+
+        function test_notifications_take_the_closed_pills_place() {
+            const { island } = make(null)
+            tryCompare(island, "height", 32)
+            const rest = island.restingRect
+            island.displaced = true
+            island.lowered = 92
+            compare(island.tucked, true)
+            tryCompare(island, "height", 0)
+            // Where it belongs doesn't move with it: that decides what's behind it.
+            island.y = 20 + 92
+            compare(island.restingRect, rest)
+            // Other alerts still come out, and the panel still opens.
+            island.showAlert({ kind: "volume", value: 40, muted: false }, 400)
+            compare(island.tucked, false)
+            tryCompare(island, "height", 32)
+            tryCompare(island, "mode", "idle", 2000)
+            tryCompare(island, "height", 0)
+            island.open = true
+            compare(island.tucked, false)
+            tryVerify(() => island.height > 300)
+            island.open = false
+            tryCompare(island, "height", 0)
+            island.displaced = false
+            island.lowered = 0
+            island.y = 20
+            tryCompare(island, "height", 32)
+        }
+
+        function test_do_not_disturb_alert() {
+            const { island } = make(null)
+            island.showAlert({ kind: "dnd", on: true }, 2000)
+            tryCompare(findChild(island, "dndAlert"), "visible", true)
+            compare(findChild(island, "dndAlertText").text, "Do Not Disturb on")
+            island.showAlert({ kind: "dnd", on: false }, 2000)
+            compare(findChild(island, "dndAlertText").text, "Do Not Disturb off")
+        }
+
+        function test_hosted_notifications_in_the_panel() {
+            const { island } = make(null)
+            const done = [], removed = []
+            const at = Date.now()
+            const rows = [{ id: "r1", key: "a", app: "A", desktopEntry: "a", icon: "", title: "Live", body: "b", time: at, hostId: "5", session: "now" },
+                          { id: "r2", key: "a", app: "A", desktopEntry: "a", icon: "", title: "Old", body: "b", time: at - 1000, hostId: "5", session: "before" }]
+            island.history = { settings: { save: true }, items: rows, groups: [{ key: "a", app: "A", icon: "", rows: rows }], lastSeen: 0,
+                               markSeen: id => done.push("seen " + id), remove: id => removed.push(id), removeGroup: key => removed.push("group " + key), clear: () => removed.push("all") }
+            island.liveNotes = { "5": { id: "5", hasDefault: true, hasReply: true, buttons: [{ key: "k", label: "Mark" }] } }
+            island.noteSession = "now"
+            island.noteActivated.connect(id => done.push("open " + id))
+            island.noteActionClicked.connect((id, key) => done.push("action " + id + " " + key))
+            island.noteReplied.connect((id, text) => done.push("reply " + id + " " + text))
+            island.noteClosed.connect(id => done.push("close " + id))
+            const panel = openTab(island, "notifications")
+            const tab = () => findChild(panel, "notificationsTab").item
+            tryVerify(() => tab() && findChild(tab(), "actionButton0"))
+            // The keyboard is needed for as long as one can be answered.
+            compare(panel.wantsKeyboard, true)
+            // Only the one from this run works, though both have the same id.
+            const buttons = []
+            const walk = item => { for (const c of item.children) { if (c.objectName === "notifButtons" && c.visible) buttons.push(c); walk(c) } }
+            walk(tab())
+            compare(buttons.length, 1)
+            mouseClick(findChild(buttons[0], "actionButton0"))
+            compare(done, ["seen r1", "action 5 k"])
+            mouseClick(findChild(buttons[0], "replyButton"))
+            tryCompare(tab(), "typing", true)
+            compare(panel.typing, true)
+            tryCompare(findChild(buttons[0], "replyInput"), "activeFocus", true)
+            // Digits are typed, not taken for tabs.
+            keyClick(Qt.Key_1)
+            compare(panel.tab, "notifications")
+            keyClick(Qt.Key_Return)
+            compare(done.slice(2), ["seen r1", "reply 5 1"])
+            tryCompare(tab(), "typing", false)
+            // Removing one that works closes it too; an old one is only removed.
+            tab().removeRequested("r2")
+            compare(removed, ["r2"])
+            compare(done.length, 4)
+            tab().removeRequested("r1")
+            compare(done[4], "close 5")
+            tab().removeGroupRequested("a")
+            tab().clearRequested()
+            compare(done.slice(4), ["close 5", "close 5", "close 5"])
+            compare(removed, ["r2", "r1", "group a", "all"])
+            tab().activated("r1", "5")
+            compare(done.slice(7), ["seen r1", "open 5"])
+            compare(island.open, false)
+        }
+
         function test_jobs_is_an_activity() {
             const { island } = make(null)
             island.jobs = jobsOf(1)

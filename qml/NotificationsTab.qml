@@ -12,10 +12,35 @@ Item {
     property var now: () => Date.now()
     readonly property int newCount: groups.reduce((n, g) => n + L.newCount(g.rows, lastSeen), 0)
 
+    // What can still be clicked or answered (NotificationHost.live), and the run it's from.
+    property var live: ({})
+    property string session: ""
+    // The row being answered.
+    property string replyingId: ""
+    readonly property bool typing: replyingId !== ""
+
+    // KDE's settings (AppNotifySettings), for each app's menu. Only while the island is the host:
+    // otherwise it keeps Plasma's popups off itself.
+    property var settings: null
+    signal soundFileRequested(string service, string event)
+
     signal openRequested(string id, string desktopEntry, string origin)
+    signal activated(string id, string hostId)
+    signal actionClicked(string id, string hostId, string key)
+    signal replied(string id, string hostId, string text)
     signal removeRequested(string id)
     signal removeGroupRequested(string key)
     signal clearRequested()
+
+    // A new list of groups makes new cards, so the menu isn't in one.
+    onGroupsChanged: settingsMenu.follow(groups)
+    NotificationSettingsMenu {
+        id: settingsMenu
+        objectName: "notifSettingsMenu"
+        bounds: tab
+        settings: tab.settings
+        onSoundFileRequested: (service, event) => tab.soundFileRequested(service, event)
+    }
 
     Item {
         id: head
@@ -142,6 +167,34 @@ Item {
         }
     }
 
+    component DotsButton: Rectangle {
+        id: dotsButton
+        signal clicked()
+        width: 20
+        height: 20
+        radius: 10
+        color: dotsArea.containsMouse ? palette.button : "transparent"
+        Row {
+            anchors.centerIn: parent
+            spacing: 2
+            Repeater {
+                model: 3
+                delegate: Rectangle {
+                    width: 3
+                    height: 3
+                    radius: 1.5
+                    color: dotsArea.containsMouse ? palette.windowText : palette.placeholderText
+                }
+            }
+        }
+        MouseArea {
+            id: dotsArea
+            anchors.fill: parent
+            hoverEnabled: true
+            onClicked: dotsButton.clicked()
+        }
+    }
+
     component GroupCard: Rectangle {
         id: card
         required property var modelData
@@ -183,12 +236,21 @@ Item {
                 }
                 Text {
                     id: countText
-                    anchors.right: removeGroup.left
+                    anchors.right: groupMenu.visible ? groupMenu.left : removeGroup.left
                     anchors.rightMargin: 4
                     anchors.verticalCenter: appIcon.verticalCenter
                     text: card.modelData.rows.length > 1 ? card.modelData.rows.length : ""
                     color: palette.placeholderText
                     font.pixelSize: 12
+                }
+                DotsButton {
+                    id: groupMenu
+                    objectName: "notifGroupMenu"
+                    visible: tab.settings !== null
+                    anchors.right: removeGroup.left
+                    anchors.rightMargin: 2
+                    anchors.verticalCenter: appIcon.verticalCenter
+                    onClicked: settingsMenu.toggle(card.modelData, groupMenu)
                 }
                 // Above the rows' own buttons, but always shown.
                 RemoveButton {
@@ -207,16 +269,18 @@ Item {
                     id: row
                     required property var modelData
                     readonly property bool isNew: L.isNewItem(modelData, tab.lastSeen)
+                    readonly property var note: L.liveNote(modelData, tab.live, tab.session)
                     objectName: "notifRow"
                     width: cardColumn.width
-                    height: 46
+                    height: 46 + (rowButtons.visible ? rowButtons.height + 8 : 0)
                     radius: 10
                     color: hover.hovered ? palette.alternateBase : "transparent"
 
                     HoverHandler { id: hover }
                     MouseArea {
                         anchors.fill: parent
-                        onClicked: tab.openRequested(row.modelData.id, row.modelData.desktopEntry || "", row.modelData.origin || "")
+                        onClicked: row.note && row.note.hasDefault ? tab.activated(row.modelData.id, row.modelData.hostId)
+                            : tab.openRequested(row.modelData.id, row.modelData.desktopEntry || "", row.modelData.origin || "")
                     }
 
                     Rectangle {
@@ -255,11 +319,20 @@ Item {
                         x: 22
                         anchors.top: titleText.bottom
                         anchors.topMargin: 3
-                        width: removeRow.x - x - 10
+                        width: (tab.settings !== null ? rowMenu.x : removeRow.x) - x - 10
                         text: row.modelData.body
                         color: palette.placeholderText
                         font.pixelSize: 11
                         elide: Text.ElideRight
+                    }
+                    DotsButton {
+                        id: rowMenu
+                        objectName: "notifRowMenu"
+                        visible: tab.settings !== null && (hover.hovered || settingsMenu.entry === row.modelData.id)
+                        anchors.right: removeRow.left
+                        anchors.rightMargin: 2
+                        y: 22
+                        onClicked: settingsMenu.toggleRow(row.modelData, rowMenu)
                     }
                     RemoveButton {
                         id: removeRow
@@ -267,9 +340,28 @@ Item {
                         visible: hover.hovered
                         anchors.right: parent.right
                         anchors.rightMargin: 6
-                        anchors.bottom: parent.bottom
-                        anchors.bottomMargin: 4
+                        y: 22
                         onClicked: tab.removeRequested(row.modelData.id)
+                    }
+                    // Its buttons, for as long as they work.
+                    NotificationButtons {
+                        id: rowButtons
+                        objectName: "notifButtons"
+                        visible: any
+                        x: 22
+                        y: 46
+                        width: parent.width - 30
+                        height: implicitHeight
+                        note: row.note || ({})
+                        onReplyingChanged: {
+                            if (replying)
+                                tab.replyingId = row.modelData.id
+                            else if (tab.replyingId === row.modelData.id)
+                                tab.replyingId = ""
+                        }
+                        Component.onDestruction: if (tab.replyingId === row.modelData.id) tab.replyingId = ""
+                        onActionClicked: key => tab.actionClicked(row.modelData.id, row.modelData.hostId, key)
+                        onReplied: text => tab.replied(row.modelData.id, row.modelData.hostId, text)
                     }
                 }
             }

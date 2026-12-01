@@ -13,6 +13,17 @@ TestCase {
         JobsModel { now: () => tc.t }
     }
 
+    function test_jobs_have_plasmas_id() {
+        const m = createTemporaryObject(jobsComp, tc)
+        m.update(":1.9 /org/kde/notificationmanager/jobs/JobView_7", { title: "Copying" })
+        compare(Object.values(m.jobs)[0].id, "7")
+        m.update(":1.9 /org/kde/notificationmanager/jobs/JobView_7", { percent: 5 })
+        compare(Object.values(m.jobs)[0].id, "7")
+        tc.t += 3000
+        m.tick()
+        compare(m.summary.shown[0].id, "7")
+    }
+
     SignalSpy { id: finishedSpy; signalName: "finished" }
     SignalSpy { id: failedSpy; signalName: "failed" }
 

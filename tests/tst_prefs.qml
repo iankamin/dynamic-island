@@ -39,6 +39,16 @@ TestCase {
         compare(L.toList(p.fullScreen.urgent), [])
     }
 
+    function test_reset_leaves_who_hosts_notifications() {
+        const p = createTemporaryObject(prefsComp, tc)
+        compare(p.host.enabled, false)
+        p.host.enabled = true
+        p.reset()
+        // Alone, it would leave nothing to host them.
+        compare(p.host.enabled, true)
+        p.host.enabled = false
+    }
+
     function test_reset_keeps_calendars() {
         const p = createTemporaryObject(prefsComp, tc)
         p.calendar.icsUrls = ["https://a.example/x.ics"]

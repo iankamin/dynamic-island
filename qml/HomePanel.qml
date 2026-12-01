@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls as QQC
 import org.kde.kirigami as Kirigami
+import "logic.js" as L
 
 Item {
     id: panel
@@ -104,6 +105,20 @@ Item {
     signal notificationClicked(string desktopEntry, string origin)
     // Leaving the Notifications tab marks everything in it seen. The panel is destroyed on close, so that counts too.
     signal notificationsLeft()
+    // While the island hosts notifications: the ones that still work, by id, and what's done with them.
+    property var liveNotes: ({})
+    property string noteSession: ""
+    property var noteSettings: null
+    signal noteSoundRequested(string service, string event)
+    signal noteActivated(string hostId)
+    signal noteActionClicked(string hostId, string key)
+    signal noteReplied(string hostId, string text)
+    signal noteClosed(string hostId)
+    function closeNotes(which) {
+        for (const row of history.items)
+            if (which(row) && L.liveNote(row, liveNotes, noteSession))
+                noteClosed(row.hostId)
+    }
     property string shownTab
     Component.onCompleted: shownTab = tab
     onTabChanged: {
@@ -145,10 +160,11 @@ Item {
     // The tabs the keyboard steps through, in order (the ⋯ menu isn't one).
     readonly property var tabKeys: tabList.filter(t => !t.divider && t.key !== "more").map(t => t.key)
     readonly property bool wantsKeyboard: tab === "clipboard" || tab === "notes" || tab === "todo"
+                                          || (tab === "notifications" && notificationsTab.item !== null && Object.values(liveNotes).some(n => n.hasReply))
     // Home is shorter than the other tabs; the island shrinks to it. 0 means use the full height.
     readonly property real fitHeight: tab === "home" ? tabContent.y + homeTab.implicitHeight : 0
     readonly property bool typing: (clipboardTab.item && clipboardTab.item.typing) || (notesTab.item && notesTab.item.typing)
-                                   || (todoTab.item && todoTab.item.typing) || false
+                                   || (todoTab.item && todoTab.item.typing) || (notificationsTab.item && notificationsTab.item.typing) || false
 
     // "Deleted · Undo" for a few seconds after removing a note, clipboard item or task.
     // undo() puts it back; expire(), if given, runs once undo is no longer offered.
@@ -555,6 +571,7 @@ Item {
             }
         }
         Loader {
+            id: notificationsTab
             objectName: "notificationsTab"
             anchors.fill: parent
             active: panel.tab === "notifications" && panel.history !== null
@@ -566,9 +583,35 @@ Item {
                     if (entry)
                         panel.notificationClicked(entry, origin)
                 }
-                onRemoveRequested: id => panel.history.remove(id)
-                onRemoveGroupRequested: key => panel.history.removeGroup(key)
-                onClearRequested: panel.history.clear()
+                live: panel.liveNotes
+                session: panel.noteSession
+                settings: panel.noteSettings
+                onSoundFileRequested: (service, event) => panel.noteSoundRequested(service, event)
+                onActivated: (id, hostId) => {
+                    panel.history.markSeen(id)
+                    panel.noteActivated(hostId)
+                }
+                onActionClicked: (id, hostId, key) => {
+                    panel.history.markSeen(id)
+                    panel.noteActionClicked(hostId, key)
+                }
+                onReplied: (id, hostId, text) => {
+                    panel.history.markSeen(id)
+                    panel.noteReplied(hostId, text)
+                }
+                // One that still works is closed as well, which tells its app.
+                onRemoveRequested: id => {
+                    panel.closeNotes(r => r.id === id)
+                    panel.history.remove(id)
+                }
+                onRemoveGroupRequested: key => {
+                    panel.closeNotes(r => r.key === key)
+                    panel.history.removeGroup(key)
+                }
+                onClearRequested: {
+                    panel.closeNotes(r => true)
+                    panel.history.clear()
+                }
             }
         }
         Loader {

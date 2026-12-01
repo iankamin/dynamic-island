@@ -27,6 +27,7 @@ TestCase {
         prefs.history.off = []
         prefs.history.apps = true
         prefs.history.save = true
+        prefs.host.enabled = false
         const win = createTemporaryObject(winComp, tc, { prefs: prefs })
         waitForRendering(win.contentItem)
         return { prefs, win }
@@ -130,6 +131,59 @@ TestCase {
         compare(prefs.idle.lineHeight, 0)
         compare(slider.enabled, false)
         prefs.reset()
+    }
+
+    Component {
+        id: hostServiceComp
+        QtObject {
+            property var calls: []
+            property bool works: true
+            function openSwitch(toIsland) { calls = calls.concat(toIsland ? "to the island" : "to Plasma"); return works }
+            function openKdeSettings() { calls = calls.concat("settings") }
+        }
+    }
+
+    function test_notification_host() {
+        const { prefs, win } = make()
+        const find = name => findChild(win.contentItem, name)
+        const status = find("hostStatus"), button = find("hostSwitch")
+        compare(button.enabled, false)
+        const service = createTemporaryObject(hostServiceComp, tc)
+        win.hostService = service
+        compare(button.enabled, true)
+        compare(button.text, "Let the island host them…")
+        verify(status.text.startsWith("Plasma hosts them"))
+        const overlapping = ["show-notifications", "fullScreen-allNotifications", "urgentApps", "historyKind-apps"]
+        for (const name of overlapping)
+            compare(find(name).visible, true, name)
+        button.clicked()
+        compare(service.calls, ["to the island"])
+        // It only opens the terminal: nothing changes here until that's done.
+        compare(prefs.host.enabled, false)
+        find("hostKdeSettings").clicked()
+        compare(service.calls[1], "settings")
+
+        prefs.host.enabled = true
+        win.hostState = "active"
+        compare(status.text, "The island hosts them.")
+        compare(button.text, "Let Plasma host them…")
+        // What KDE's settings decide now.
+        for (const name of overlapping)
+            compare(find(name).visible, false, name)
+        // The rest is still the island's.
+        for (const name of ["show-levels", "show-jobs", "fullScreen-levels", "historySave", "historyDays"])
+            compare(find(name).visible, true, name)
+        const calm = String(status.color)
+        win.hostState = "lost"
+        verify(String(status.color) !== calm)
+        button.clicked()
+        compare(service.calls[2], "to Plasma")
+        win.page = 8
+        waitForRendering(win.contentItem)
+        compare(find("startAtLogin").checked, true)
+        compare(find("startAtLogin").enabled, false)
+        prefs.host.enabled = false
+        compare(find("startAtLogin").checked, false)
     }
 
     function test_close_and_clipboard_choices() {

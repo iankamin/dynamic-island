@@ -17,6 +17,39 @@ void InputRegion::set(QWindow *window, const QRectF &rect)
         window->setMask(QRegion(maskRect(rect)));
 }
 
+QRegion InputRegion::maskRegion(const QVariantList &shapes)
+{
+    QRegion region;
+    QRectF first;
+    for (const QVariant &shape : shapes) {
+        const QRectF rect = shape.toMap().value(QStringLiteral("rect")).toRectF();
+        if (first.isNull())
+            first = rect;
+        if (!rect.toAlignedRect().isEmpty())
+            region += rect.toAlignedRect();
+    }
+    return region.isEmpty() ? QRegion(maskRect(first)) : region;
+}
+
+QRegion InputRegion::blurRegion(const QVariantList &shapes)
+{
+    QRegion region;
+    for (const QVariant &shape : shapes) {
+        const QVariantMap s = shape.toMap();
+        region += roundedRegion(s.value(QStringLiteral("rect")).toRectF(), s.value(QStringLiteral("radius")).toReal());
+    }
+    return region;
+}
+
+void InputRegion::setShapes(QWindow *window, const QVariantList &shapes, bool blur)
+{
+    if (!window)
+        return;
+    window->setMask(maskRegion(shapes));
+    const QRegion region = blur ? blurRegion(shapes) : QRegion();
+    KWindowEffects::enableBlurBehind(window, !region.isEmpty(), region);
+}
+
 void InputRegion::setKeyboard(QWindow *window, bool on, bool exclusive)
 {
     if (window)

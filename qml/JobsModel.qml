@@ -19,7 +19,7 @@ QtObject {
 
     function update(key, props) {
         const next = Object.assign({}, jobs)
-        next[key] = L.jobMerge(jobs[key] || {}, props, now())
+        next[key] = Object.assign(L.jobMerge(jobs[key] || {}, props, now()), { id: L.jobId(key) })
         jobs = next
     }
 

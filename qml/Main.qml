@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Dialogs
 import org.kde.kirigami as Kirigami
 import Island
 import "logic.js" as L
@@ -6,7 +7,8 @@ import "logic.js" as L
 Window {
     id: root
 
-    width: 900
+    // Three notifications side by side need more room than the island alone.
+    width: prefs.host.enabled ? Math.max(900, Math.min(Screen.width, 1340)) : 900
     height: 460
     visible: false
     color: "transparent"
@@ -29,11 +31,22 @@ Window {
     }
 
     function updateInputRegion() {
+        if (prefs.host.enabled) {
+            updateShapes()
+            return
+        }
         InputRegion.set(root, island.inputRect)
         updateBlur()
     }
     function updateBlur() {
-        InputRegion.setBlur(root, island.inputRect, island.blurRadius, island.blurBehind && island.translucent && island.height > 0.5)
+        if (prefs.host.enabled)
+            updateShapes()
+        else
+            InputRegion.setBlur(root, island.inputRect, island.blurRadius, island.blurBehind && island.translucent && island.height > 0.5)
+    }
+    // The island and its notifications together.
+    function updateShapes() {
+        InputRegion.setShapes(root, [{ rect: island.inputRect, radius: island.blurRadius }].concat(stack.shapes()), island.blurBehind && island.translucent)
     }
 
     // For closing when the focus is lost. The wait lets it settle: it can leave and come straight back.
@@ -61,6 +74,8 @@ Window {
         calendar: calendarSource
         appConfig: AppConfig
         updater: islandUpdater
+        hostService: hostService
+        hostState: root.hostState
         blur: blurSettings
         plasmaClipboard: plasmaClipboard
         onTourRequested: {
@@ -96,8 +111,11 @@ Window {
         id: history
         items: notificationLog.items
         lastSeen: prefs.history.lastSeen
-        settings: ({ save: prefs.history.save, system: prefs.history.system, apps: prefs.history.apps, others: prefs.history.others,
-                     off: L.toList(prefs.history.off), days: prefs.history.days })
+        // While the island hosts notifications, KDE's settings say which apps' are kept.
+        settings: prefs.host.enabled
+            ? ({ save: prefs.history.save, system: true, apps: true, others: true, off: [], days: prefs.history.days })
+            : ({ save: prefs.history.save, system: prefs.history.system, apps: prefs.history.apps, others: prefs.history.others,
+                 off: L.toList(prefs.history.off), days: prefs.history.days })
         apps: L.parseKnownApps(prefs.history.known)
         onItemsEdited: items => notificationLog.save(items)
         onAppsEdited: apps => prefs.history.known = JSON.stringify(apps)
@@ -105,17 +123,172 @@ Window {
         Component.onCompleted: prune()
     }
 
-    NotificationWatcher {
-        id: notificationWatcher
-        onNotified: n => {
-            // Saved before the pop-up switch: history keeps notifications even with island pop-ups off.
-            history.add(n)
-            if (!prefs.show.notifications)
+    // Who hosts notifications. The host makes its claim as soon as it's loaded, so that waits until
+    // both services are free; it's a file of its own so the rest still works if KDE's library
+    // changes and it can't be loaded.
+    HostService {
+        id: hostService
+        wanted: prefs.host.enabled
+        onChanged: root.followHost()
+    }
+    property bool hostFailed: false
+    readonly property var host: hostLoader.item
+    readonly property bool hosting: host !== null && hostService.state === "active"
+    readonly property string hostState: hostFailed ? "failed" : hostService.state
+    function followHost() {
+        if (hostService.state === "ready" && !hostFailed && !hostLoader.active) {
+            hostLoader.active = true
+            hostCheck.restart()
+        } else if (hostService.state === "lost" && hostLoader.active) {
+            dropHost()
+        }
+    }
+    // Whatever is still held goes too: Plasma can't have what the island keeps, and apps would
+    // be sending to something that no longer shows them.
+    function dropHost() {
+        hostLoader.active = false
+        stack.clear()
+        hostService.release()
+    }
+    Loader {
+        id: hostLoader
+        active: false
+        visible: false
+        source: "NotificationHost.qml"
+        onLoaded: item.window = root
+        onStatusChanged: if (status === Loader.Error) root.hostFailed = true
+    }
+    // It should have both by now, even during a busy login.
+    Timer {
+        id: hostCheck
+        interval: 5000
+        onTriggered: {
+            if (root.hosting)
                 return
-            PlasmaSettings.hidePopupsFor(n.desktopEntry)
-            newAppsTimer.restart()
-            if (!island.open && !SystemStatus.dndActive(fullScreen.active))
-                root.alert(Object.assign({ kind: "notification" }, n), 5000)
+            root.hostFailed = true
+            root.dropHost()
+        }
+    }
+    Connections {
+        target: root.host
+        ignoreUnknownSignals: true
+        function onAdded(note) { stack.add(note) }
+        function onChanged(note) { stack.update(note) }
+        function onRemoved(id) { stack.remove(id) }
+        function onRecorded(note) {
+            history.add({ app: note.app, desktopEntry: note.desktopEntry, icon: L.iconSource(note.icon || note.appIcon || note.desktopEntry), origin: note.origin,
+                          title: note.title || note.app, body: L.plainBody(note.body), replaces: note.replaces, hostId: note.id, session: root.host.session,
+                          service: note.service, event: note.event })
+        }
+        function onHistoryRequested() { root.showNotifications() }
+    }
+    function showNotifications() {
+        island.requestedTab = "notifications"
+        island.open = true
+    }
+    // Opens what a notification is about. With no action of its own, that's the app.
+    function openNote(id) {
+        const note = host && (host.live[id] || stack.notes[id])
+        if (!note)
+            return
+        const goes = !note.resident
+        if (note.hasDefault) {
+            host.activate(id)
+            // The app may not raise itself.
+            if (note.desktopEntry)
+                activateLater.activateSoon(note.desktopEntry, note.origin)
+        } else {
+            if (note.desktopEntry)
+                WindowActivator.activate(note.desktopEntry, WindowActivator.originHint(note.origin), true)
+            if (goes)
+                host.close(id)
+        }
+        if (goes)
+            stack.remove(id)
+    }
+    function afterNote(id) {
+        const note = stack.notes[id]
+        if (note && !note.resident)
+            stack.remove(id)
+    }
+    Binding {
+        target: SystemStatus
+        property: "hosting"
+        value: root.hosting
+    }
+    Binding {
+        target: SystemStatus
+        property: "hostSilent"
+        value: root.hosting && root.host.inhibited
+    }
+    Connections {
+        target: SystemStatus
+        function onDndRequested(on, minutes) {
+            if (root.hosting)
+                on ? root.host.silence(minutes) : root.host.stopInhibiting()
+        }
+    }
+    PlasmaShortcuts {
+        enabled: root.hosting
+        onDoNotDisturbToggled: {
+            const on = !SystemStatus.dnd
+            SystemStatus.setDnd(on)
+            if (!island.open)
+                root.alert({ kind: "dnd", on: on }, 1500)
+        }
+        onHistoryCleared: {
+            for (const id in root.host.live)
+                root.host.close(id)
+            history.clear()
+        }
+    }
+
+    AppNotifySettings { id: appNotifySettings }
+    // Made without a parent: a window like the island's can't have others of its own.
+    property var soundPicker: null
+    Component {
+        id: soundPickerComponent
+        FileDialog {
+            property string service
+            property string event
+            title: "Choose a sound"
+            nameFilters: ["Sounds (*.ogg *.oga *.wav)"]
+            onAccepted: appNotifySettings.setSound(service, event, selectedFile.toString())
+        }
+    }
+
+    // Says so when notifications aren't getting here. Not at once: at login, and while Plasma
+    // restarts, it can take a moment to settle.
+    readonly property bool hostTrouble: L.hostTrouble(prefs.host.enabled, hostState)
+    onHostTroubleChanged: hostTrouble ? troubleTimer.restart() : troubleTimer.stop()
+    Timer {
+        id: troubleTimer
+        interval: 10000
+        onTriggered: root.queueAlert({ kind: "job", ok: false, title: "The island isn't getting notifications", body: "See Settings → Alerts" }, 10000)
+    }
+
+    // What Plasma's taskbar keeps to itself; see plasma/helper.
+    PlasmaHelper { id: plasmaHelper }
+
+    // While Plasma hosts them, the island shows what it overhears, with Plasma's own popups off.
+    // Not before the saved settings are loaded: until then hosting always looks off, and as the
+    // host the island would hide its own notifications along with Plasma's.
+    property bool started: false
+    readonly property bool overhears: started && !prefs.host.enabled
+    Instantiator {
+        id: overhearing
+        active: root.overhears
+        delegate: NotificationWatcher {
+            onNotified: n => {
+                // Saved before the pop-up switch: history keeps notifications even with island pop-ups off.
+                history.add(n)
+                if (!prefs.show.notifications)
+                    return
+                PlasmaSettings.hidePopupsFor(n.desktopEntry)
+                newAppsTimer.restart()
+                if (!island.open && !SystemStatus.dndActive(fullScreen.active))
+                    root.alert(Object.assign({ kind: "notification" }, n), 5000)
+            }
         }
     }
 
@@ -124,7 +297,7 @@ Window {
     Timer {
         id: newAppsTimer
         interval: 1000
-        onTriggered: if (prefs.show.notifications) PlasmaSettings.setPopupsEnabled(false)
+        onTriggered: if (prefs.show.notifications && root.overhears) PlasmaSettings.setPopupsEnabled(false)
     }
 
     BluetoothWatcher {
@@ -136,7 +309,7 @@ Window {
     }
 
     JobWatcher {
-        enabled: prefs.show.jobs
+        enabled: root.jobsOn
         onUpdated: (key, props) => jobsModel.update(key, props)
         onEnded: (key, code, error) => jobsModel.end(key, code, error)
         onOwnerGone: sender => jobsModel.dropSender(sender)
@@ -150,7 +323,7 @@ Window {
         }
         onFailed: (job, error) => root.queueAlert({ kind: "job", ok: false, title: L.jobFailTitle(job), body: job.name + (error ? " · " + error : ""), folder: job.folder }, 4000)
     }
-    readonly property bool jobsOn: prefs.show.jobs
+    readonly property bool jobsOn: prefs.show.jobs && (!root.hosting || root.host.jobsShown)
     onJobsOnChanged: if (!jobsOn) jobsModel.clear()
 
     // Every alert goes through here. Over a full-screen app only the kinds chosen in Settings show.
@@ -271,7 +444,7 @@ Window {
     readonly property bool islandLevels: prefs.show.levels
     readonly property bool islandNotifications: prefs.show.notifications
     onIslandLevelsChanged: PlasmaSettings.setOsdEnabled(!islandLevels)
-    onIslandNotificationsChanged: PlasmaSettings.setPopupsEnabled(!islandNotifications)
+    onIslandNotificationsChanged: if (root.overhears) PlasmaSettings.setPopupsEnabled(!islandNotifications)
 
     // Volume reports a burst of changes while the sound devices load at startup.
     property bool levelsReady: false
@@ -378,9 +551,16 @@ Window {
     Island {
         id: island
         anchors.horizontalCenter: parent.horizontalCenter
-        // The pill floats a little below the screen edge.
-        y: 6 * island.pillAmount
-        pill: prefs.style.look === "pill"
+        // The pill floats a little below the screen edge. Below notifications, everything floats.
+        y: 6 * island.pillAmount + lowered
+        displaced: stack.count > 0
+        lowered: displaced ? stack.lowest + 8 : 0
+        // Only moves where it can be seen; the closed pill is folded away then.
+        Behavior on lowered {
+            enabled: !island.closedMode
+            NumberAnimation { duration: 250; easing.type: Easing.OutCubic }
+        }
+        pill: prefs.style.look === "pill" || (displaced && !closedMode)
         palette.accent: prefs.style.accent
         player: source.player
         playerChoices: source.choices
@@ -416,7 +596,8 @@ Window {
         cameraApps: cameraWatcher.apps
         onNotificationClicked: (entry, origin) => WindowActivator.activate(entry, WindowActivator.originHint(origin), true)
         onNotificationAction: (serverId, key, entry, origin) => {
-            notificationWatcher.invokeAction(serverId, key)
+            if (overhearing.object)
+                overhearing.object.invokeAction(serverId, key)
             // The app gets the click but can't raise itself on Wayland; bring its window forward
             // once it has switched to the right tab or chat.
             if (key === "default" && entry)
@@ -433,6 +614,30 @@ Window {
         history: history
         newNotifications: history.newCount
         onNotificationsLeft: history.leave()
+        liveNotes: root.hosting ? root.host.live : ({})
+        noteSession: root.hosting ? root.host.session : ""
+        noteSettings: root.hosting ? appNotifySettings : null
+        // The panel would be in front of the file picker.
+        onNoteSoundRequested: (service, event) => {
+            island.open = false
+            root.soundPicker = soundPickerComponent.createObject(null, { service: service, event: event })
+            root.soundPicker.open()
+        }
+        onNoteActivated: hostId => root.openNote(hostId)
+        onNoteActionClicked: (hostId, key) => {
+            root.host.act(hostId, key)
+            root.afterNote(hostId)
+        }
+        onNoteReplied: (hostId, text) => {
+            root.host.reply(hostId, text)
+            root.afterNote(hostId)
+        }
+        onNoteClosed: hostId => {
+            root.host.close(hostId)
+            stack.remove(hostId)
+        }
+        jobControls: plasmaHelper.jobs
+        onJobControlled: (id, action) => plasmaHelper.control(id, action)
         links: L.parseLinks(prefs.tools.links)
         colors: L.toList(prefs.tools.colors)
         onColorPickRequested: SystemStatus.pickColor()
@@ -440,8 +645,6 @@ Window {
         extraTool: prefs.panel.extraTool
         onExtraToolChanged: prefs.panel.extraTool = extraTool
         focus: true
-        onWantsKeyboardChanged: InputRegion.setKeyboard(root, wantsKeyboard, takesKeyboard)
-        onTakesKeyboardChanged: InputRegion.setKeyboard(root, wantsKeyboard, takesKeyboard)
         closeOnFocusLost: prefs.behaviour.closeOnFocusLost
         barHeight: prefs.shape.height
         wantedLine: prefs.idle.lineHeight
@@ -491,8 +694,10 @@ Window {
         dnd: SystemStatus.dnd
         onMenuAction: key => {
             if (key === "dnd-hour") {
-                SystemStatus.setDnd(true)
-                dndHour.restart()
+                SystemStatus.setDnd(true, 60)
+                // KDE's own setting has the end time in it.
+                if (!root.hosting)
+                    dndHour.restart()
             } else if (key === "dnd-off") {
                 dndHour.stop()
                 SystemStatus.setDnd(false)
@@ -517,8 +722,62 @@ Window {
         }
         onInputRectChanged: root.updateInputRegion()
         coveredByFullScreen: fullScreen.active
-        onWantsFrontChanged: InputRegion.setLayer(root, wantsFront)
     }
+
+    // Over the island, which keeps out of their way. Only used while the island hosts them.
+    NotificationStack {
+        id: stack
+        width: root.width
+        height: root.height
+        palette.window: island.theme.window
+        palette.windowText: island.theme.windowText
+        palette.text: island.theme.text
+        palette.placeholderText: island.theme.placeholderText
+        palette.mid: island.theme.mid
+        palette.base: island.theme.base
+        palette.alternateBase: island.theme.alternateBase
+        palette.button: island.theme.button
+        palette.dark: island.theme.dark
+        palette.accent: prefs.style.accent
+        // From the theme: reading the palette here is a binding loop.
+        fill: Qt.alpha(island.theme.window, island.fillOpacity)
+        edge: island.lightLook ? Qt.rgba(0, 0, 0, 0.14) : "transparent"
+        pill: prefs.style.look === "pill"
+        earSize: prefs.shape.ears
+        home: Qt.size(island.restingRect.width, island.barHeight)
+        usualTime: root.hosting ? root.host.popupTimeout : 5000
+        showTimeLeft: !root.hosting || root.host.showTimeLeft
+        away: island.open
+        onMoved: Qt.callLater(root.updateInputRegion)
+        onClicked: id => root.openNote(id)
+        onActionClicked: (id, key) => {
+            root.host.act(id, key)
+            root.afterNote(id)
+        }
+        onReplied: (id, text) => {
+            root.host.reply(id, text)
+            root.afterNote(id)
+        }
+        onClosed: id => {
+            root.host.close(id)
+            stack.remove(id)
+        }
+        onConfigured: id => root.host.configure(id)
+        onTimedOut: id => {
+            root.host.expire(id)
+            stack.remove(id)
+        }
+        onLinkRequested: url => Qt.openUrlExternally(url)
+        onMoreRequested: root.showNotifications()
+    }
+
+    // Typed replies need the keyboard too: a click on a notification that takes one gives it.
+    readonly property bool wantsKeyboard: island.wantsKeyboard || stack.wantsKeyboard
+    readonly property bool takesKeyboard: island.wantsKeyboard && island.takesKeyboard
+    onWantsKeyboardChanged: InputRegion.setKeyboard(root, wantsKeyboard, takesKeyboard)
+    onTakesKeyboardChanged: InputRegion.setKeyboard(root, wantsKeyboard, takesKeyboard)
+    readonly property bool wantsFront: island.wantsFront || (fullScreen.active && stack.front)
+    onWantsFrontChanged: InputRegion.setLayer(root, wantsFront)
 
     // The tour waits until startup's burst of alerts is over.
     Timer {
@@ -598,6 +857,9 @@ Window {
         todoStore.importLegacy()
         updateInputRegion()
         PlasmaSettings.setOsdEnabled(!islandLevels)
-        PlasmaSettings.setPopupsEnabled(!islandNotifications)
+        started = true
+        if (overhears)
+            PlasmaSettings.setPopupsEnabled(!islandNotifications)
+        root.followHost()
     }
 }

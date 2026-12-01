@@ -29,6 +29,10 @@ class SystemStatus : public QObject
     Q_PROPERTY(bool wifi MEMBER m_wifi NOTIFY changed)
     Q_PROPERTY(bool bluetooth MEMBER m_bluetooth NOTIFY changed)
     Q_PROPERTY(bool dnd MEMBER m_dnd NOTIFY changed)
+    // The island hosts notifications: do not disturb is then KDE's own setting, not a hold on Plasma.
+    Q_PROPERTY(bool hosting READ hosting WRITE setHosting NOTIFY changed)
+    // Whether it's on, which the host works out for itself.
+    Q_PROPERTY(bool hostSilent READ hostSilent WRITE setHostSilent NOTIFY changed)
     Q_PROPERTY(bool keepAwake MEMBER m_keepAwake NOTIFY changed)
     Q_PROPERTY(bool editMode MEMBER m_editMode NOTIFY changed)
     // No keyboard or pointer input for a minute; the idle animation pauses.
@@ -76,6 +80,11 @@ public:
     // including Plasma's own while a full-screen app is active, which ignoreHolds looks past.
     static bool silenced(bool ownDnd, bool trayDnd, bool inhibited, bool ignoreHolds);
 
+    bool hosting() const { return m_hosting; }
+    void setHosting(bool on);
+    bool hostSilent() const { return m_hostSilent; }
+    void setHostSilent(bool on);
+
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void refreshBattery() { readBattery(); }
     // Plasma announces no change to its edit mode, so it has to be asked.
@@ -85,13 +94,14 @@ public:
     Q_INVOKABLE bool dndActive(bool ignoreHolds = false)
     {
         readDnd();
-        return silenced(m_dndCookie, m_trayDnd, m_inhibited, ignoreHolds);
+        return m_hosting ? m_hostSilent : silenced(m_dndCookie, m_trayDnd, m_inhibited, ignoreHolds);
     }
     Q_INVOKABLE void toggleMute();
     Q_INVOKABLE void changeVolume(int deltaPercent);
     Q_INVOKABLE void setWifi(bool on);
     Q_INVOKABLE void setBluetooth(bool on);
-    Q_INVOKABLE void setDnd(bool on);
+    // minutes: how long to turn it on for, or 0 until it's turned off. Only while hosting.
+    Q_INVOKABLE void setDnd(bool on, int minutes = 0);
     Q_INVOKABLE void setKeepAwake(bool on);
     Q_INVOKABLE void screenshot();
     Q_INVOKABLE void lock();
@@ -103,6 +113,8 @@ Q_SIGNALS:
     void aboutToScreenshot();
     void brightnessChanged(int percent);
     void colorPicked(const QString &hex);
+    // While hosting, setDnd() only asks: the host sets it with KDE's library, which saves it its own way.
+    void dndRequested(bool on, int minutes);
 
 private Q_SLOTS:
     // UPower saw a charger or battery change: read the battery now.
@@ -124,6 +136,8 @@ private:
     bool m_muted = false;
     bool m_wifi = false;
     bool m_bluetooth = false;
+    bool m_hosting = false;
+    bool m_hostSilent = false;
     bool m_dnd = false;
     bool m_trayDnd = false;
     bool m_inhibited = false;

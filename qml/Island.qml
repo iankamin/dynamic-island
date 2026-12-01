@@ -68,7 +68,7 @@ Item {
         if (room <= compactWidth)
             return compactWidth
         // A line that needs a wider pill gets a little air on either side of it.
-        const most = Math.max(compactWidth, (parent ? parent.width : 900) - 20 - indicatorWidth)
+        const most = Math.max(compactWidth, Math.min(parent ? parent.width : 900, 900) - 20 - indicatorWidth)
         return Math.min(room + 24, most)
     }
     property bool coverTinted: false
@@ -95,6 +95,18 @@ Item {
     readonly property bool showHistoryChip: mode === "idle" && idleMode === "glances" && newNotifications > 0
     readonly property real historyChipWidth: showHistoryChip ? historyChip.width + 8 : 0
     signal notificationsLeft()
+    // While the island hosts notifications (see HomePanel).
+    property var liveNotes: ({})
+    property string noteSession: ""
+    property var noteSettings: null
+    signal noteSoundRequested(string service, string event)
+    signal noteActivated(string hostId)
+    signal noteActionClicked(string hostId, string key)
+    signal noteReplied(string hostId, string text)
+    signal noteClosed(string hostId)
+    // What the helper widget can do with jobs, by their id, and a click on one of its buttons.
+    property var jobControls: ({})
+    signal jobControlled(string id, string action)
     property string extraTool: "clipboard"
     // The clipboard and notes tabs need typing; the rest of the time the island never takes the keyboard.
     readonly property bool wantsKeyboard: open && panelLoader.item !== null && (panelLoader.item.wantsKeyboard || takesKeyboard)
@@ -194,12 +206,16 @@ Item {
     property real edgeX: -1
     property int revealDelay: 300
     property bool revealed: false
+    // Notifications take the closed pill's place while they're up. What else it shows, such as the
+    // volume, goes below them, this far down.
+    property bool displaced: false
+    property real lowered: 0
     // Where the closed pill is when it isn't hidden.
     readonly property rect restingRect: {
         const w = activities.length > 0 ? sizes.compact.w : sizes.idle.w
         // From the parent's middle, where Main.qml centres it: its own x wavers while it changes size.
         const middle = parent ? parent.width / 2 : x + width / 2
-        return Qt.rect(Math.round(middle - w / 2), y, w, barHeight)
+        return Qt.rect(Math.round(middle - w / 2), y - lowered, w, barHeight)
     }
     // A full-screen app hides it in its own way, without the edge.
     readonly property bool dodging: dodge && !coveredByFullScreen && L.windowBehind(windowsBehind, restingRect)
@@ -502,7 +518,7 @@ Item {
                     : idleWidth) + indicatorWidth + historyChipWidth, h: barHeight, r: cornerRadius },
         compact: { w: compactPillWidth + indicatorWidth, h: barHeight, r: cornerRadius },
         // Music is wider for its previous / play-pause / next buttons.
-        peek: activity === "jobs" ? { w: 360, h: 22 + jobRows * 42, r: 20 } : { w: activity === "music" ? 390 : 330, h: 60, r: 20 },
+        peek: activity === "jobs" ? { w: Object.keys(jobControls).length > 0 ? 420 : 360, h: 22 + jobRows * 42, r: 20 } : { w: activity === "music" ? 390 : 330, h: 60, r: 20 },
         // 14 + 18: panelLoader's top and bottom margins.
         tour: { w: 420, h: 116, r: 26 },
         menu: { w: 290, h: 16 + menuRows.length * 36, r: 22 },
@@ -512,7 +528,7 @@ Item {
     property bool coveredByFullScreen: false
     property real sliverWidth: 120
     readonly property bool closedMode: mode === "idle" || mode === "compact" || mode === "peek"
-    readonly property bool tucked: (coveredByFullScreen || (dodging && !revealed && !lingering)) && closedMode
+    readonly property bool tucked: (coveredByFullScreen || displaced || (dodging && !revealed && !lingering)) && closedMode
     readonly property var size: mode === "alert" ? L.alertSize(alert.kind, barHeight, cornerRadius, alert)
                               : tucked ? { w: sliverWidth, h: 0, r: 6 }
                               : sizes[mode]
@@ -1568,10 +1584,14 @@ Item {
             anchors.leftMargin: 16
             anchors.rightMargin: 16
             Repeater {
-                model: island.mode === "peek" ? island.jobs.shown.slice(0, island.jobs.count > 4 ? 3 : 4) : []
+                // Counted, not the list itself, which is new every second: a click would be lost
+                // if its button was made again in the middle of it.
+                model: island.mode === "peek" ? Math.min(island.jobs.shown.length, island.jobs.count > 4 ? 3 : 4) : 0
                 delegate: Item {
                     id: row
-                    required property var modelData
+                    required property int index
+                    readonly property var modelData: island.jobs.shown[index] || ({})
+                    readonly property var controls: island.jobControls[modelData.id] || ({})
                     width: parent.width
                     height: 42
                     JobTile { id: rowTile; y: 2 }
@@ -1615,12 +1635,33 @@ Item {
                     }
                     Text {
                         id: rowPercent
-                        anchors.right: parent.right
+                        anchors.right: rowControls.left
+                        anchors.rightMargin: rowControls.width > 0 ? 8 : 0
                         y: 4
                         text: (row.modelData.percent || 0) + "%"
                         color: palette.placeholderText
                         font.pixelSize: 12
                         font.features: { "tnum": 1 }
+                    }
+                    // Pause or resume, and cancel; only with the helper widget, and when the job allows it.
+                    Row {
+                        id: rowControls
+                        anchors.right: parent.right
+                        y: 0
+                        ControlButton {
+                            objectName: "jobPause" + row.index
+                            visible: !!row.controls.canPause
+                            iconSize: 14
+                            iconName: row.controls.paused ? "media-playback-start" : "media-playback-pause"
+                            onClicked: island.jobControlled(row.modelData.id, row.controls.paused ? "resume" : "pause")
+                        }
+                        ControlButton {
+                            objectName: "jobCancel" + row.index
+                            visible: !!row.controls.canCancel
+                            iconSize: 14
+                            iconName: "window-close-symbolic"
+                            onClicked: island.jobControlled(row.modelData.id, "cancel")
+                        }
                     }
                 }
             }
@@ -1806,6 +1847,17 @@ Item {
             history: island.history
             newNotifications: island.newNotifications
             onNotificationsLeft: island.notificationsLeft()
+            liveNotes: island.liveNotes
+            noteSession: island.noteSession
+            noteSettings: island.noteSettings
+            onNoteSoundRequested: (service, event) => island.noteSoundRequested(service, event)
+            onNoteActivated: hostId => {
+                island.open = false
+                island.noteActivated(hostId)
+            }
+            onNoteActionClicked: (hostId, key) => island.noteActionClicked(hostId, key)
+            onNoteReplied: (hostId, text) => island.noteReplied(hostId, text)
+            onNoteClosed: hostId => island.noteClosed(hostId)
             onNotificationClicked: (entry, origin) => {
                 island.open = false
                 island.notificationClicked(entry, origin)

@@ -39,6 +39,26 @@ https://github.com/user-attachments/assets/41d47ead-64d6-4dfa-99cd-7c2cd56dae01
 - An app starting to use the microphone or camera, Bluetooth devices connecting, and the charger being plugged in or out.
 - Over a full-screen game or film, alerts still come to the front for a moment. Notifications only do when their app is on your urgent list (or marked critical), unless "Show all notifications" is on. Each kind can be turned off under Settings → Alerts → Over full-screen apps.
 
+### Hosting notifications
+
+Normally Plasma hosts notifications, and the island shows what it sees. It can host them itself instead, in Plasma's place. That adds typed replies, files you can drag out, formatted text, and working buttons on notifications from Flatpak apps.
+
+- Up to three show side by side. New ones are added on the right, the group stays centred, and any others wait for room. "+N" opens the Notifications tab.
+- Those that can still be used keep their buttons and reply box in the Notifications tab.
+- System Settings → Notifications keeps working, and decides which apps' notifications show and are saved, and for how long they stay up. Its popup position isn't used. By default it doesn't keep those from apps it can't identify: to save them too, turn on their history under Other Applications. Do Not Disturb is KDE's own, along with its shortcut.
+- The "..." button next to an app's X in the Notifications tab has KDE's settings for it: popups, popups during Do Not Disturb, history and badges. For each of its events, it also has whether it shows a popup or plays a sound, and which one. They're the same settings as in System Settings, so a change in either shows in both. Each notification has its own "..." too, next to its X when you point at it, for just that kind of notification. Where KDE has nothing that specific, as for web browsers, it has the app's settings instead. If an app's notifications come from several services, pick one at the top. Apps KDE can't identify share theirs. The events of apps installed as Flatpaks aren't listed.
+- A small helper widget in the system tray lets the island pause, resume and cancel file copies, which only works from inside Plasma. It stays hidden.
+
+To switch, use Settings → Alerts → Let the island host them. A terminal lists what will change and asks first. Plasma's panels restart, so they're gone for a few seconds. If a step fails, the ones before it are undone. "Let Plasma host them" in the same place switches back. From the folder you cloned, the same is:
+
+```sh
+bash data/host-switch.sh enable ~/.local/bin/dynamic-island
+bash data/host-switch.sh disable ~/.local/bin/dynamic-island
+bash data/host-switch.sh status
+```
+
+Each switch has its own record in `~/.local/share/dynamic-island/host-switch`: every change, how to undo it, copies of the files from before, and a copy of the script. While the island is the host, it runs as a systemd user service (`dynamic-island.service`), which starts at login and whenever the island stops. Turning Plasma's Notifications widget back on takes direct notifications away from the island, which then says so and lets go of the rest; switch back to Plasma to put that right.
+
 ### Panel tabs
 
 - Home: music, the month calendar (click a day to see its events; public holidays in orange, festivals with an orange dot), weather for the next few hours (click it for the full forecast on weather.com), upcoming events with a Join button for Meet, Zoom and Teams links, and the timer.
@@ -59,7 +79,7 @@ The panel has buttons for battery (click it for the next power profile: power sa
 
 - KDE Plasma 6 on Wayland. The island is a layer-shell surface and uses KWin and Plasma services, so it won't work on X11 or other desktops. For Plasma 5 on X11 (Qt 5.15, KDE Frameworks 5), see the [`port/plasma5-x11`](https://github.com/Alnyz/dynamic-island/tree/port/plasma5-x11) branch, maintained by [@viktorg1](https://github.com/viktorg1).
 - Browser downloads show only with Plasma's browser integration add-on installed in the browser.
-- It imports Plasma's private MPRIS and volume QML modules. A Plasma update can change those and break the music or mixer parts.
+- It imports Plasma's private MPRIS and volume QML modules, and its notification module while hosting notifications. A Plasma update can change those and break those parts. If the notification module can't be used, the island says so, and the rest keeps working.
 
 Packages on Arch:
 
@@ -69,7 +89,7 @@ sudo pacman -S --needed git base-devel cmake ninja qt6-base qt6-declarative qt6-
     plasma-workspace plasma-pa wireplumber networkmanager bluez-utils spectacle
 ```
 
-The quick buttons call `wpctl`, `nmcli`, `bluetoothctl`, `spectacle` and `loginctl`. Updates run in Konsole (`konsole`), and counting system updates needs `pacman-contrib`.
+Sounds are previewed with `pw-play` (PipeWire). The quick buttons call `wpctl`, `nmcli`, `bluetoothctl`, `spectacle` and `loginctl`. Updates run in Konsole (`konsole`), and counting system updates needs `pacman-contrib`.
 
 ## Install
 
@@ -95,7 +115,7 @@ Keep the `dynamic-island` folder, as updates are downloaded and built there. To 
 
 The app icon's pill follows the accent colour. For that, the island keeps its own copy of the icon in `~/.local/share/icons/hicolor/scalable/apps`.
 
-Start at login is a switch in Settings → General.
+Start at login is a switch in Settings → General. It's always on while the island hosts notifications.
 
 To update, use Settings → General → Check for updates. It asks the `main` branch of the repository you cloned (`origin`) for new commits, and only when you press it. If there are any, Update now opens Konsole to download, build and install them, then restarts the island. It needs the folder you built in, on `main` and without uncommitted changes. If the download or build fails, the installed version stays as it is.
 
@@ -104,6 +124,8 @@ Run the tests with:
 ```sh
 cd build && ctest
 ```
+
+`tests/host/run.sh` tests hosting with KDE's real library, on a D-Bus session of its own. It also needs `python-gobject` and takes a few minutes.
 
 ## Settings
 
@@ -128,6 +150,7 @@ By default the Clipboard tab shows Plasma's own history (`~/.local/share/klipper
 - Notes: `~/.local/share/dynamic-island/notes`, one text file per note
 - To-Do list: `~/.local/share/dynamic-island/todo.json`
 - Saved notifications: `~/.local/share/dynamic-island/notifications.json` (only readable by you, since it holds message text)
+- Records of who hosts notifications: `~/.local/share/dynamic-island/host-switch` (only readable by you, since they have copies of the settings)
 
 ## License
 

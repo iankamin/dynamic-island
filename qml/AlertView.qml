@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Shapes
 import org.kde.kirigami as Kirigami
 import "logic.js" as L
 
@@ -201,30 +200,6 @@ Item {
         }
     }
 
-    // A strip along the island's top edge, cut to the same corners as the island.
-    component TopStrip: Shape {
-        id: strip
-        property color color
-        readonly property real corner: view.ear + view.topR
-        // How far down the corner's arc the strip goes, and how far along that is.
-        readonly property real depth: Math.min(height, corner)
-        readonly property real along: Math.sqrt(corner * corner - (corner - depth) * (corner - depth))
-        readonly property real side: view.topR > 0 ? view.topR - along : along
-        readonly property int turn: view.topR > 0 ? PathArc.Clockwise : PathArc.Counterclockwise
-        preferredRendererType: Shape.CurveRenderer
-        ShapePath {
-            fillColor: strip.color
-            strokeWidth: -1
-            startX: view.topR; startY: 0
-            PathLine { x: strip.width - view.topR; y: 0 }
-            PathArc { x: strip.width - strip.side; y: strip.depth; radiusX: strip.corner; radiusY: strip.corner; direction: strip.turn }
-            PathLine { x: strip.width - strip.side; y: strip.height }
-            PathLine { x: strip.side; y: strip.height }
-            PathLine { x: strip.side; y: strip.depth }
-            PathArc { x: view.topR; y: 0; radiusX: strip.corner; radiusY: strip.corner; direction: strip.turn }
-        }
-    }
-
     // Along the very top, from edge to edge; shrinks until the notification disappears. There's no
     // track behind it: on a see-through island that would hide the background along the edge.
     Item {
@@ -242,6 +217,8 @@ Item {
             TopStrip {
                 width: line.width
                 height: line.height
+                ear: view.ear
+                topRadius: view.topR
                 color: palette.accent
             }
         }
@@ -392,6 +369,29 @@ Item {
             text: !view.a.plugged ? "On battery" : view.a.value >= 100 ? "Plugged in, full" : "Charging"
             color: palette.placeholderText
             font.pixelSize: 12
+        }
+    }
+
+    Row {
+        objectName: "dndAlert"
+        visible: view.a.kind === "dnd"
+        anchors.centerIn: parent
+        spacing: 8
+        Kirigami.Icon {
+            anchors.verticalCenter: parent.verticalCenter
+            width: 16
+            height: 16
+            source: view.a.on ? "notifications-disabled" : "notifications"
+            color: palette.windowText
+            isMask: true
+        }
+        Text {
+            objectName: "dndAlertText"
+            anchors.verticalCenter: parent.verticalCenter
+            text: view.a.on ? "Do Not Disturb on" : "Do Not Disturb off"
+            color: palette.windowText
+            font.pixelSize: 13
+            font.weight: Font.DemiBold
         }
     }
 

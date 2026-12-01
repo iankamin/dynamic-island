@@ -19,8 +19,8 @@ qt_standard_project_setup(REQUIRES 6.8)
 qt_add_executable(dynamic-island src/main.cpp)
 qt_add_qml_module(dynamic-island
     URI Island
-    SOURCES src/inputregion.h src/inputregion.cpp src/notifier.h src/notifier.cpp src/systemstatus.h src/systemstatus.cpp src/appconfig.h src/appconfig.cpp src/calendarsource.h src/calendarsource.cpp src/clipboardhistory.h src/clipboardhistory.cpp src/notesstore.h src/notesstore.cpp src/todostore.h src/todostore.cpp src/covercolor.h src/covercolor.cpp src/blursettings.h src/blursettings.cpp src/windowactivator.h src/windowactivator.cpp src/notificationwatcher.h src/notificationwatcher.cpp src/notificationlog.h src/notificationlog.cpp src/bluetoothwatcher.h src/bluetoothwatcher.cpp src/plasmasettings.h src/plasmasettings.cpp src/camerawatcher.h src/camerawatcher.cpp src/capslockwatcher.h src/capslockwatcher.cpp src/updateswatcher.h src/updateswatcher.cpp src/jobwatcher.h src/jobwatcher.cpp src/fullscreenwatcher.h src/fullscreenwatcher.cpp src/panelshortcut.h src/panelshortcut.cpp src/mpriseeks.h src/mpriseeks.cpp src/desktopwatcher.h src/desktopwatcher.cpp src/activitywatcher.h src/activitywatcher.cpp src/plasmaclipboard.h src/plasmaclipboard.cpp src/networkpopup.h src/networkpopup.cpp src/kwinscript.h src/kwinscript.cpp src/dodgewatcher.h src/dodgewatcher.cpp src/islandupdater.h src/islandupdater.cpp src/powerprofiles.h src/powerprofiles.cpp
-    QML_FILES qml/Main.qml qml/logic.js qml/PlayerSource.qml qml/MprisPlayers.qml qml/Bars.qml qml/Island.qml qml/ControlButton.qml qml/CoverArt.qml qml/MusicPlayer.qml qml/HomePanel.qml qml/TimerModel.qml qml/TimerCard.qml qml/QuickButtons.qml qml/weather.js qml/WeatherSource.qml qml/WeatherCard.qml qml/MonthCalendar.qml qml/UpNext.qml qml/MusicCard.qml qml/Prefs.qml qml/Tape.qml qml/TimerTab.qml qml/Pill.qml qml/PixelCat.qml qml/IdleArt.qml qml/VolumeSlider.qml qml/Mixer.qml qml/SoundSource.qml qml/SettingsWindow.qml qml/ClipboardTab.qml qml/NotesTab.qml qml/AlertView.qml qml/ShelfTab.qml qml/QuickLinksTab.qml qml/ColorTab.qml qml/JobsModel.qml qml/NotificationHistory.qml qml/NotificationsTab.qml qml/TodoList.qml qml/LyricsSource.qml qml/LyricsView.qml qml/UpdatesTab.qml qml/Slide.qml qml/TourCard.qml qml/PillMenu.qml qml/PeekSeekBar.qml qml/LivePosition.qml qml/CoverFlyer.qml qml/BluetoothDevices.qml qml/DeviceMenu.qml qml/DeviceList.qml qml/EdgeGlow.qml qml/BatteryButton.qml
+    SOURCES src/inputregion.h src/inputregion.cpp src/notifier.h src/notifier.cpp src/systemstatus.h src/systemstatus.cpp src/appconfig.h src/appconfig.cpp src/calendarsource.h src/calendarsource.cpp src/clipboardhistory.h src/clipboardhistory.cpp src/notesstore.h src/notesstore.cpp src/todostore.h src/todostore.cpp src/covercolor.h src/covercolor.cpp src/blursettings.h src/blursettings.cpp src/windowactivator.h src/windowactivator.cpp src/notificationwatcher.h src/notificationwatcher.cpp src/notificationlog.h src/notificationlog.cpp src/bluetoothwatcher.h src/bluetoothwatcher.cpp src/plasmasettings.h src/plasmasettings.cpp src/camerawatcher.h src/camerawatcher.cpp src/capslockwatcher.h src/capslockwatcher.cpp src/updateswatcher.h src/updateswatcher.cpp src/jobwatcher.h src/jobwatcher.cpp src/fullscreenwatcher.h src/fullscreenwatcher.cpp src/panelshortcut.h src/panelshortcut.cpp src/mpriseeks.h src/mpriseeks.cpp src/desktopwatcher.h src/desktopwatcher.cpp src/activitywatcher.h src/activitywatcher.cpp src/plasmaclipboard.h src/plasmaclipboard.cpp src/networkpopup.h src/networkpopup.cpp src/kwinscript.h src/kwinscript.cpp src/dodgewatcher.h src/dodgewatcher.cpp src/islandupdater.h src/islandupdater.cpp src/powerprofiles.h src/powerprofiles.cpp src/hostservice.h src/hostservice.cpp src/plasmashortcuts.h src/plasmashortcuts.cpp src/plasmahelper.h src/plasmahelper.cpp src/appnotifysettings.h src/appnotifysettings.cpp
+    QML_FILES qml/Main.qml qml/logic.js qml/PlayerSource.qml qml/MprisPlayers.qml qml/Bars.qml qml/Island.qml qml/ControlButton.qml qml/CoverArt.qml qml/MusicPlayer.qml qml/HomePanel.qml qml/TimerModel.qml qml/TimerCard.qml qml/QuickButtons.qml qml/weather.js qml/WeatherSource.qml qml/WeatherCard.qml qml/MonthCalendar.qml qml/UpNext.qml qml/MusicCard.qml qml/Prefs.qml qml/Tape.qml qml/TimerTab.qml qml/Pill.qml qml/PixelCat.qml qml/IdleArt.qml qml/VolumeSlider.qml qml/Mixer.qml qml/SoundSource.qml qml/SettingsWindow.qml qml/ClipboardTab.qml qml/NotesTab.qml qml/AlertView.qml qml/ShelfTab.qml qml/QuickLinksTab.qml qml/ColorTab.qml qml/JobsModel.qml qml/NotificationHistory.qml qml/NotificationsTab.qml qml/TodoList.qml qml/LyricsSource.qml qml/LyricsView.qml qml/UpdatesTab.qml qml/Slide.qml qml/TourCard.qml qml/PillMenu.qml qml/PeekSeekBar.qml qml/LivePosition.qml qml/CoverFlyer.qml qml/BluetoothDevices.qml qml/DeviceMenu.qml qml/DeviceList.qml qml/EdgeGlow.qml qml/BatteryButton.qml qml/Countdown.qml qml/ReplyField.qml qml/NotificationButtons.qml qml/NotificationFiles.qml qml/NotificationCard.qml qml/NotificationSettingsMenu.qml qml/NotificationStack.qml qml/NotificationHost.qml qml/NotchShape.qml qml/TopStrip.qml
 )
 target_include_directories(dynamic-island PRIVATE src)
 qt_add_resources(dynamic-island "icon" PREFIX "/icons" BASE data/icons FILES data/icons/dynamic-island.svg)
@@ -49,6 +49,10 @@ set_tests_properties(qml PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
 configure_file(data/dynamic-island.desktop.in dynamic-island.desktop @ONLY)
 install(FILES ${CMAKE_BINARY_DIR}/dynamic-island.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+# For hosting notifications; data/host-switch.sh turns both of these on.
+configure_file(data/dynamic-island.service.in dynamic-island.service @ONLY)
+install(FILES ${CMAKE_BINARY_DIR}/dynamic-island.service DESTINATION ${CMAKE_INSTALL_DATADIR}/systemd/user)
+install(DIRECTORY plasma/helper/ DESTINATION ${CMAKE_INSTALL_DATADIR}/plasma/plasmoids/io.github.alnyz.dynamicisland.helper)
 install(FILES data/icons/dynamic-island.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 
 find_package(Qt6 REQUIRED COMPONENTS Test)
@@ -77,6 +81,26 @@ target_include_directories(tst_appconfig PRIVATE src)
 qt_add_resources(tst_appconfig "icon" PREFIX "/icons" BASE data/icons FILES data/icons/dynamic-island.svg)
 target_link_libraries(tst_appconfig PRIVATE Qt6::Test Qt6::Gui Qt6::DBus Qt6::Qml)
 add_test(NAME cpp_appconfig COMMAND tst_appconfig)
+
+# Everything the script runs is a stand-in, and the settings it changes are copies.
+qt_add_executable(tst_hostswitch tests/cpp/tst_hostswitch.cpp)
+add_dependencies(tst_hostswitch island_version)
+target_include_directories(tst_hostswitch PRIVATE ${CMAKE_BINARY_DIR}/version)
+target_link_libraries(tst_hostswitch PRIVATE Qt6::Test)
+add_test(NAME cpp_hostswitch COMMAND tst_hostswitch)
+
+# A private session bus, so the tests never claim the real notifications.
+qt_add_executable(tst_host tests/cpp/tst_host.cpp src/hostservice.cpp src/hostservice.h src/plasmahelper.cpp src/plasmahelper.h)
+add_dependencies(tst_host island_version)
+target_include_directories(tst_host PRIVATE src ${CMAKE_BINARY_DIR}/version)
+target_link_libraries(tst_host PRIVATE Qt6::Test Qt6::DBus Qt6::Qml)
+add_test(NAME cpp_host COMMAND dbus-run-session -- $<TARGET_FILE:tst_host>)
+
+# A private session bus and folders of its own, so the tests never read or change the real settings.
+qt_add_executable(tst_appnotifysettings tests/cpp/tst_appnotifysettings.cpp src/appnotifysettings.cpp src/appnotifysettings.h)
+target_include_directories(tst_appnotifysettings PRIVATE src)
+target_link_libraries(tst_appnotifysettings PRIVATE Qt6::Test Qt6::DBus Qt6::Qml KF6::ConfigCore)
+add_test(NAME cpp_appnotifysettings COMMAND dbus-run-session -- $<TARGET_FILE:tst_appnotifysettings>)
 
 # A private session bus with a fake power service, so the tests never change the real profile.
 qt_add_executable(tst_powerprofiles tests/cpp/tst_powerprofiles.cpp src/powerprofiles.cpp src/powerprofiles.h)

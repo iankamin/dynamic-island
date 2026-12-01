@@ -385,6 +385,23 @@ private Q_SLOTS:
         QCOMPARE(InputRegion::maskRect(QRectF(300, 0, 300.4, 32)), QRect(300, 0, 301, 32));
     }
 
+    void severalShapesTakeClicksAndBlur()
+    {
+        const auto shape = [](const QRectF &rect, qreal radius) { return QVariant(QVariantMap{{QStringLiteral("rect"), rect}, {QStringLiteral("radius"), radius}}); };
+        const QVariantList shapes{shape(QRectF(100, 0, 100, 40), 10), shape(QRectF(300, 0, 100, 40), 10)};
+        const QRegion mask = InputRegion::maskRegion(shapes);
+        QVERIFY(mask.contains(QPoint(150, 20)) && mask.contains(QPoint(350, 20)));
+        // Clicks between them go to what's behind.
+        QVERIFY(!mask.contains(QPoint(250, 20)));
+        const QRegion blur = InputRegion::blurRegion(shapes);
+        QVERIFY(blur.contains(QPoint(150, 20)) && !blur.contains(QPoint(250, 20)) && !blur.contains(QPoint(100, 39)));
+        // One that has folded away adds nothing, but there's always something, or the whole window would take clicks.
+        QCOMPARE(InputRegion::maskRegion({shape(QRectF(5, 0, 10, 0), 0), shapes.first()}), QRegion(100, 0, 100, 40));
+        QCOMPARE(InputRegion::maskRegion({shape(QRectF(5, 0, 10, 0), 0)}), QRegion(5, 0, 1, 1));
+        QVERIFY(!InputRegion::maskRegion({}).isEmpty());
+        QVERIFY(InputRegion::blurRegion({}).isEmpty());
+    }
+
     void connectedBluetoothDevices()
     {
         BluezObjects objects;

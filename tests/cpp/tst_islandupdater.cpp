@@ -16,6 +16,8 @@ class TestIslandUpdater : public QObject
     const QString m_script = QStringLiteral(ISLAND_SOURCE_DIR "/data/update.sh");
     std::unique_ptr<QTemporaryDir> m_dir;
     QString m_built;
+    // Whether the island runs as a service.
+    bool m_service = false;
 
     QString path(const char *name) const { return m_dir->filePath(QLatin1String(name)); }
 
@@ -64,7 +66,7 @@ class TestIslandUpdater : public QObject
         QDir().mkpath(path("build"));
         QFile::remove(path("log"));
         const QByteArray note = "#!/bin/sh\necho \"${0##*/} $*\" >> '" + path("log").toUtf8() + "'\n";
-        for (const auto &[name, body] : {std::pair<const char *, QByteArray>{"bin/cmake", cmake}, {"bin/pkill", "exit 0"}, {"bin/pgrep", "exit 1"}, {"bin/systemd-run", "exit 0"}}) {
+        for (const auto &[name, body] : {std::pair<const char *, QByteArray>{"bin/cmake", cmake}, {"bin/pkill", "exit 0"}, {"bin/pgrep", "exit 1"}, {"bin/systemctl", m_service ? "exit 0" : "exit 1"}, {"bin/systemd-run", "exit 0"}}) {
             write(path(name), note + body + "\n");
             QFile::setPermissions(path(name), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
         }
@@ -175,6 +177,14 @@ private Q_SLOTS:
         const auto start = log.indexOf(QStringLiteral("systemd-run --user"));
         QVERIFY2(install > 0 && install < stop && stop < start, qPrintable(log));
         QVERIFY(log.trimmed().endsWith(QStringLiteral("/opt/island")));
+
+        // As a service, that's restarted, and nothing else is started or stopped.
+        m_service = true;
+        QCOMPARE(apply("exit 0", &log), 0);
+        m_service = false;
+        QVERIFY2(log.trimmed().endsWith(QStringLiteral("systemctl --user restart dynamic-island.service")), qPrintable(log));
+        QVERIFY(log.contains(QStringLiteral("systemctl --user daemon-reload")));
+        QVERIFY(!log.contains(QStringLiteral("pkill")) && !log.contains(QStringLiteral("systemd-run")));
     }
 
     void testTerminalRunsOutsideTheIslandsUnit()

@@ -128,6 +128,15 @@ QtObject {
         property string animation: ""
     }
 
+    // Whether the island hosts notifications instead of Plasma. data/host-switch.sh sets it, along
+    // with what else that takes, so it isn't in the defaults: resetting it alone would leave
+    // nothing to host them.
+    property Settings host: Settings {
+        location: prefs.location
+        category: "host"
+        property bool enabled: false
+    }
+
     property Settings show: Settings {
         location: prefs.location
         category: "show"

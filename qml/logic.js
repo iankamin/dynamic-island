@@ -1199,6 +1199,12 @@ function lastSegment(s) {
 }
 
 // An extraction's destination is a folder, so it is named after its archive instead.
+// The number at the end of a job's path (".../JobView_3"), which Plasma knows it by.
+function jobId(key) {
+    const end = /_(\d+)$/.exec(key)
+    return end ? end[1] : ""
+}
+
 function jobName(job) {
     const first = job.title === "Extracting Files" ? [job.descriptionValue1, job.descriptionValue2] : [job.descriptionValue2, job.descriptionValue1]
     return lastSegment(first[0]) || lastSegment(first[1]) || job.title || "File"
@@ -1247,6 +1253,81 @@ function formatSize(bytes) {
     return bytes >= 1e6 ? Math.round(bytes / 1e6) + " MB" : Math.round(bytes / 1e3) + " KB"
 }
 
+// What Settings says about who hosts notifications. state is HostService's, or "failed".
+function hostText(wanted, state) {
+    if (!wanted)
+        return "Plasma hosts them, and the island shows what it sees."
+    switch (state) {
+    case "active": return "The island hosts them."
+    case "ready": return "The island is taking them over…"
+    case "waiting": return "Something else has them, so the island hasn't taken them. If Plasma's Notifications widget is on, turn it off in the system tray's settings, then log out and back in. Or let Plasma host them."
+    case "lost": return "Plasma took them back, usually because its Notifications widget was turned on. Let Plasma host them, which also restarts it: until then, some may not show."
+    default: return "KDE's notification library couldn't be used, perhaps after a Plasma update. Let Plasma host them until the island is updated."
+    }
+}
+function hostTrouble(wanted, state) {
+    return wanted && state !== "active" && state !== "ready"
+}
+
+// A notification's text from KDE's library, which cleans it up but leaves it wrapped in a document.
+function noteBody(html) {
+    return String(html || "").replace(/^\s*<\?xml[^>]*\?>/, "").replace(/<\/?html>/g, "").trim()
+}
+
+// The same without any formatting, for one line in the history.
+function plainBody(html) {
+    return String(html || "").replace(/<br\s*\/?>/gi, " ").replace(/<[^>]*>/g, "")
+        .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;|&apos;/g, "'").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&")
+        .replace(/\s+/g, " ").trim()
+}
+
+// An icon's name or address; apps can send a plain path.
+function iconSource(icon) {
+    return String(icon || "").startsWith("/") ? "file://" + icon : icon || ""
+}
+
+function isPicture(url) {
+    return /\.(png|jpe?g|webp|gif|bmp|svgz?|avif)$/i.test(String(url || "").split(/[?#]/)[0])
+}
+
+function fileNameOf(url) {
+    const path = String(url || "").replace(/\/+$/, "")
+    const name = path.slice(path.lastIndexOf("/") + 1)
+    try {
+        return decodeURIComponent(name)
+    } catch (e) {
+        return name
+    }
+}
+
+function folderOf(url) {
+    const path = String(url || "").replace(/\/+$/, "")
+    return path.slice(0, Math.max(0, path.lastIndexOf("/") + 1))
+}
+
+// How long a notification stays up, in ms; 0 is until it's closed. One with files gets longer, as
+// in Plasma, to open or drag them.
+function noteTime(note, usual) {
+    return note.timeout >= 0 ? note.timeout : usual + (note.files && note.files.length > 0 ? 5000 : 0)
+}
+
+// Notifications sit side by side in the middle of the screen. room is the space across it.
+// How many fit (at most three), and how wide they are.
+var CARD_MAX = 3
+var CARD_WIDTH = 400
+var CARD_MIN = 260
+function cardsThatFit(room, gap) {
+    return Math.max(1, Math.min(CARD_MAX, Math.floor((room + gap) / (CARD_MIN + gap))))
+}
+function cardWidth(count, room, gap) {
+    const n = Math.max(1, count)
+    return Math.floor(Math.max(Math.min(CARD_MIN, room), Math.min(CARD_WIDTH, (room - (n - 1) * gap) / n)))
+}
+// The middle of the index-th of count cards, from the middle of them all.
+function cardMiddle(index, count, width, gap) {
+    return (index - (count - 1) / 2) * (width + gap)
+}
+
 // Notification history. Plasma's own parts count as System; anything without a desktop entry
 // (notify-send, scripts) is Others and is told apart by its app name.
 var SYSTEM_ENTRIES = ["org.kde.plasmashell", "org.kde.kdeconnect.daemon", "org.kde.kdeconnect.app", "org.kde.discover",
@@ -1272,12 +1353,53 @@ function historyAllowed(n, h) {
 // Plasma's ids aren't tracked, so an update replaces the newest row from the same app.
 function historyAdd(items, n, nowMs, days) {
     const key = notifKey(n)
-    const at = n.replaces > 0 ? items.findIndex(r => r.key === key) : -1
+    // The island's own ids are certain, for as long as it runs.
+    const at = !(n.replaces > 0) ? -1
+        : n.hostId ? items.findIndex(r => r.hostId === n.hostId && r.session === n.session) : items.findIndex(r => r.key === key)
     const row = at >= 0
         ? Object.assign({}, items[at], { title: n.title, body: n.body, icon: n.icon, time: nowMs, seen: false })
         : { id: nowMs + "-" + Math.random().toString(36).slice(2, 8), key: key, app: n.app, desktopEntry: n.desktopEntry, icon: n.icon,
-            origin: n.origin || "", title: n.title, body: n.body, time: nowMs, seen: false }
+            origin: n.origin || "", title: n.title, body: n.body, time: nowMs, seen: false,
+            hostId: n.hostId || "", session: n.session || "" }
+    // Which of KDE's settings it goes by. Only known of those the island has hosted.
+    if (n.hostId) {
+        row.service = n.service || ""
+        row.event = n.event || ""
+    }
     return historyPrune([row].concat(items.filter((r, i) => i !== at)), nowMs, days)
+}
+
+// The notification behind a saved row, if it can still be clicked or answered. live: by id, from
+// this run of the island; ids start over with the next.
+function liveNote(row, live, session) {
+    return row.hostId && row.session === session && live[row.hostId] || null
+}
+
+// Where an app's saved notifications came from, as KDE's settings know them, newest first: one app
+// can speak for several services, as kded6 does for the network and Bluetooth.
+function noteSources(rows) {
+    const sure = rows.filter(r => r.service !== undefined)
+    const sources = []
+    for (const r of sure.length > 0 ? sure : rows.slice(0, 1)) {
+        const service = r.service || ""
+        if (!sources.some(s => s.service === service))
+            sources.push({ desktopEntry: r.desktopEntry || "", service: service, app: r.app })
+    }
+    return sources
+}
+
+// A sound's name, without its folder and type if it's a file.
+function soundLabel(sound) {
+    if (!sound)
+        return "No sound chosen"
+    let name = sound.slice(sound.lastIndexOf("/") + 1)
+    if (sound.startsWith("file:")) {
+        try {
+            name = decodeURIComponent(name)
+        } catch (e) {
+        }
+    }
+    return name.replace(/\.(oga|ogg|wav)$/i, "")
 }
 
 function historyPrune(items, nowMs, days) {

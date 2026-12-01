@@ -16,6 +16,10 @@ QQC.ApplicationWindow {
     property var appConfig: null
     // IslandUpdater, to update the island itself. Passed in, like appConfig.
     property var updater: null
+    // HostService, and what Main.qml makes of it. Passed in, like appConfig.
+    property var hostService: null
+    property string hostState: "off"
+    readonly property bool hosted: prefs.host.enabled
     // BlurSettings: KWin's blur strength. Passed in, like appConfig, so tests load without it.
     property var blur: null
     // PlasmaClipboard, to say when Plasma's clipboard history isn't there. Passed in, like appConfig.
@@ -546,6 +550,49 @@ QQC.ApplicationWindow {
                 title: "Alerts"
                 Kirigami.FormLayout {
                     Layout.fillWidth: true
+                    // Who hosts notifications. It takes more than a setting, so a script does it, in
+                    // a terminal that says what it will change and asks first.
+                    QQC.Label {
+                        objectName: "hostStatus"
+                        Kirigami.FormData.label: "Notifications:"
+                        Layout.maximumWidth: 420
+                        text: L.hostText(win.hosted, win.hostState)
+                        color: L.hostTrouble(win.hosted, win.hostState) ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.textColor
+                        wrapMode: Text.Wrap
+                    }
+                    RowLayout {
+                        QQC.Button {
+                            objectName: "hostSwitch"
+                            enabled: win.hostService !== null
+                            text: win.hosted ? "Let Plasma host them…" : "Let the island host them…"
+                            icon.name: "utilities-terminal"
+                            onClicked: hostNote.visible = !win.hostService.openSwitch(!win.hosted)
+                        }
+                        QQC.Button {
+                            objectName: "hostKdeSettings"
+                            enabled: win.hostService !== null
+                            text: "KDE's notification settings…"
+                            icon.name: "preferences-desktop-notification-bell"
+                            onClicked: win.hostService.openKdeSettings()
+                        }
+                    }
+                    QQC.Label {
+                        Layout.maximumWidth: 420
+                        text: win.hosted ? "KDE's settings decide which notifications show and are kept, and for how long they stay up."
+                                         : "Hosting them adds replies, files and formatted text, and shows up to three side by side. A terminal opens, says what will change and asks first. Every change is recorded, with how to undo it."
+                        wrapMode: Text.Wrap
+                        opacity: 0.7
+                        font: Kirigami.Theme.smallFont
+                    }
+                    QQC.Label {
+                        id: hostNote
+                        visible: false
+                        Layout.maximumWidth: 420
+                        text: "This needs Konsole and the source folder the island was built in."
+                        wrapMode: Text.Wrap
+                        color: Kirigami.Theme.negativeTextColor
+                    }
+                    Item { Kirigami.FormData.isSection: true }
                     Repeater {
                         model: [
                             { key: "levels", label: "Volume and brightness (hides Plasma's box)" },
@@ -559,6 +606,9 @@ QQC.ApplicationWindow {
                         delegate: QQC.CheckBox {
                             required property var modelData
                             required property int index
+                            objectName: "show-" + modelData.key
+                            // As the host, it's the only one to show them.
+                            visible: !(modelData.key === "notifications" && win.hosted)
                             Kirigami.FormData.label: index === 0 ? "Show:" : ""
                             text: modelData.label
                             checked: win.prefs.show[modelData.key]
@@ -581,6 +631,7 @@ QQC.ApplicationWindow {
                             required property var modelData
                             required property int index
                             objectName: "fullScreen-" + modelData.key
+                            visible: !(modelData.key === "allNotifications" && win.hosted)
                             Kirigami.FormData.label: index === 0 ? "Over full-screen apps:" : ""
                             text: modelData.label
                             checked: win.prefs.fullScreen[modelData.key]
@@ -588,6 +639,8 @@ QQC.ApplicationWindow {
                         }
                     }
                     ColumnLayout {
+                        objectName: "urgentApps"
+                        visible: !win.hosted
                         Kirigami.FormData.label: "Urgent apps:"
                         spacing: 0
                         QQC.Label {
@@ -657,6 +710,7 @@ QQC.ApplicationWindow {
                             id: kind
                             required property var modelData
                             required property int index
+                            visible: !win.hosted
                             Kirigami.FormData.label: index === 0 ? "Save from:" : ""
                             spacing: 0
                             QQC.CheckBox {
@@ -1126,8 +1180,10 @@ QQC.ApplicationWindow {
                     Layout.fillWidth: true
                     QQC.Switch {
                         Kirigami.FormData.label: "Start at login:"
-                        enabled: win.appConfig !== null
-                        checked: win.appConfig ? win.appConfig.autostart : false
+                        objectName: "startAtLogin"
+                        // Nothing else would show notifications while it hosts them, so a service always starts it.
+                        enabled: win.appConfig !== null && !win.hosted
+                        checked: win.hosted || (win.appConfig ? win.appConfig.autostart : false)
                         onToggled: if (win.appConfig) win.appConfig.autostart = checked
                     }
                     QQC.Button {

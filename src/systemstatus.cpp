@@ -326,8 +326,32 @@ bool SystemStatus::silenced(bool ownDnd, bool trayDnd, bool inhibited, bool igno
     return ownDnd || trayDnd || (inhibited && !ignoreHolds);
 }
 
+void SystemStatus::setHosting(bool on)
+{
+    if (on == m_hosting)
+        return;
+    m_hosting = on;
+    readDnd();
+    Q_EMIT changed();
+}
+
+void SystemStatus::setHostSilent(bool on)
+{
+    if (on == m_hostSilent)
+        return;
+    m_hostSilent = on;
+    readDnd();
+}
+
 void SystemStatus::readDnd()
 {
+    if (m_hosting) {
+        if (m_dnd != m_hostSilent) {
+            m_dnd = m_hostSilent;
+            Q_EMIT changed();
+        }
+        return;
+    }
     // Plasma's own DND (tray) lives in plasmanotifyrc; other apps' holds show up as Inhibited.
     const QSettings rc(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/plasmanotifyrc"),
                        QSettings::IniFormat);
@@ -402,8 +426,12 @@ void SystemStatus::setBluetooth(bool on)
         [this](const QString &) { refresh(); });
 }
 
-void SystemStatus::setDnd(bool on)
+void SystemStatus::setDnd(bool on, int minutes)
 {
+    if (m_hosting) {
+        Q_EMIT dndRequested(on, minutes);
+        return;
+    }
     if (on && !m_dndCookie) {
         m_dndCookie = callForCookie(notifyCall(QStringLiteral("Inhibit")) << QStringLiteral("dynamic-island") << QStringLiteral("Do not disturb")
                                                                        << QVariantMap());

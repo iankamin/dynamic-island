@@ -910,6 +910,60 @@ TestCase {
         compare(L.clockRoom(40, 19, 40), 2 * (20 + 40 + 8))
     }
 
+    function test_note_sources() {
+        const row = (service, app) => Object.assign({ desktopEntry: "e", app: app }, service === undefined ? {} : { service: service })
+        compare(L.noteSources([]), [])
+        // From before the island hosted them: just the app.
+        compare(L.noteSources([row(undefined, "Old"), row(undefined, "Older")]), [{ desktopEntry: "e", service: "", app: "Old" }])
+        compare(L.noteSources([row("a", "A"), row(undefined, "Old"), row("b", "B"), row("a", "A2")]),
+                [{ desktopEntry: "e", service: "a", app: "A" }, { desktopEntry: "e", service: "b", app: "B" }])
+        const n = { app: "A", desktopEntry: "e", title: "t", body: "", replaces: 0 }
+        compare(L.historyAdd([], n, 1, 7)[0].service, undefined)
+        compare(L.historyAdd([], Object.assign({ hostId: "1", session: "s" }, n), 1, 7)[0].service, "")
+        compare(L.historyAdd([], Object.assign({ hostId: "1", session: "s", service: "svc" }, n), 1, 7)[0].service, "svc")
+        compare(L.historyAdd([], n, 1, 7)[0].event, undefined)
+        let kept = L.historyAdd([], Object.assign({ hostId: "1", session: "s", service: "svc", event: "one" }, n), 1, 7)
+        compare(kept[0].event, "one")
+        // An update can be of another kind.
+        kept = L.historyAdd(kept, Object.assign({ hostId: "1", session: "s", service: "svc", event: "two" }, n, { replaces: 1 }), 2, 7)
+        compare(kept.map(r => r.event), ["two"])
+
+        compare(["bell", "", undefined, "Old-Sound.ogg", "file:///a/my%20ring.oga", "/a/b.c.wav", "file:///a/100%.ogg"].map(L.soundLabel),
+                ["bell", "No sound chosen", "No sound chosen", "Old-Sound", "my ring", "b.c", "100%"])
+    }
+
+    function test_hosted_notifications() {
+        compare(L.noteBody('<?xml version="1.0"?><html>a <b>b</b></html>\n'), "a <b>b</b>")
+        compare(L.noteBody(undefined), "")
+        compare(["/org/kde/notificationmanager/jobs/JobView_12", ":1.5 /x/JobView_3", "x", ""].map(L.jobId), ["12", "3", "", ""])
+
+        // An update is known by its own id, even between others from the same app, but only in the same run.
+        const n = (hostId, title, replaces, session) => ({ app: "A", desktopEntry: "a", icon: "", title: title, body: "", replaces: replaces, hostId: hostId, session: session || "s1" })
+        let items = L.historyAdd([], n("1", "one", 0), 1000, 7)
+        items = L.historyAdd(items, n("2", "two", 0), 2000, 7)
+        items = L.historyAdd(items, n("1", "one again", 1), 3000, 7)
+        compare(items.map(r => r.title), ["one again", "two"])
+        items = L.historyAdd(items, n("1", "next run", 1, "s2"), 4000, 7)
+        compare(items.map(r => r.title), ["next run", "one again", "two"])
+
+        const live = { "1": { id: "1" } }
+        compare(L.liveNote(items[0], live, "s2"), live["1"])
+        compare(L.liveNote(items[1], live, "s2"), null)
+        compare(L.liveNote(items[2], live, "s1"), null)
+        compare(L.liveNote({ title: "from before" }, live, ""), null)
+        compare(L.liveNote({ hostId: "", session: "" }, { "": {} }, ""), null)
+
+        for (const state of ["off", "ready", "active"])
+            compare(L.hostTrouble(true, state) && state !== "off", false, state)
+        for (const state of ["waiting", "lost", "failed"]) {
+            verify(L.hostTrouble(true, state), state)
+            verify(!L.hostTrouble(false, state), state)
+            verify(L.hostText(true, state).includes("Let Plasma host them") || L.hostText(true, state).includes("let Plasma host them"), state)
+        }
+        compare(L.hostText(true, "active"), "The island hosts them.")
+        verify(L.hostText(false, "off").startsWith("Plasma hosts them"))
+    }
+
     function test_power_profile() {
         compare(L.profileName("power-saver"), "Power Save")
         compare(L.profileName("balanced"), "Balanced")

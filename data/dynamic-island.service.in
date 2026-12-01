@@ -1,0 +1,18 @@
+# Runs the island while it hosts notifications: nothing else shows them then, so it's started again
+# whenever it stops. Turned on and off by data/host-switch.sh.
+[Unit]
+Description=Dynamic Island
+PartOf=graphical-session.target
+After=plasma-kwin_wayland.service plasma-plasmashell.service
+StartLimitIntervalSec=60
+StartLimitBurst=10
+
+[Service]
+Type=exec
+ExecStart=@CMAKE_INSTALL_FULL_BINDIR@/dynamic-island
+Restart=always
+RestartSec=1
+TimeoutStopSec=5
+
+[Install]
+WantedBy=graphical-session.target

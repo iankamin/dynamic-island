@@ -37,6 +37,12 @@ check() {
 
 restart() {
     local binary=$1 uid
+    # While it hosts notifications it runs as a service; a second one couldn't have them.
+    if systemctl --user is-enabled --quiet dynamic-island.service 2>/dev/null; then
+        systemctl --user daemon-reload
+        systemctl --user restart dynamic-island.service
+        return
+    fi
     uid=$(id -u)
     pkill -x -u "$uid" dynamic-island
     for _ in {1..50}; do
