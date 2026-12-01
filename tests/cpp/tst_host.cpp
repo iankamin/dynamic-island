@@ -22,6 +22,19 @@ private Q_SLOTS:
         QVERIFY2(!owner.isValid(), "this isn't a session bus of its own");
     }
 
+    void testSwitchCommand()
+    {
+        const auto command = [](const QString &terminal, bool toIsland) {
+            return HostService::switchCommand(terminal, QStringLiteral("/a b/s.sh"), toIsland, QStringLiteral("/bin/island"));
+        };
+        const auto cmd = command(QStringLiteral("/usr/bin/foot"), true);
+        QCOMPARE(cmd.first(), QStringLiteral("systemd-run"));
+        QVERIFY(cmd.contains(QStringLiteral("/usr/bin/foot")));
+        QVERIFY(cmd.last().startsWith(QStringLiteral("'bash' '/a b/s.sh' 'enable' '/bin/island'; ")));
+        QVERIFY(command(QStringLiteral("/usr/bin/foot"), false).last().contains(QStringLiteral(" 'disable' ")));
+        QVERIFY(command(QString(), true).isEmpty());
+    }
+
     void testStates()
     {
         const QString none, island = QStringLiteral("island"), plasma = QStringLiteral("plasma"), other = QStringLiteral("other");

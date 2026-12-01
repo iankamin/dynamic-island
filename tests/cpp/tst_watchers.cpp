@@ -639,6 +639,86 @@ private Q_SLOTS:
         QVERIFY(!UpdatesWatcher::parseAur(2, "", ""));
     }
 
+    void testUpdatesFlatpak()
+    {
+        const auto list = UpdatesWatcher::parseFlatpaks(0,
+            "org.example.App/x86_64/stable\taaa\t1.0\tApp\n"
+            "org.example.Same/x86_64/stable\tbbb\t2.0\tSame\n"
+            "org.example.Platform.GL/x86_64/25.08\tccc\t26.1\tMesa\n"
+            "org.example.Platform.GL/x86_64/26.08\tddd\t26.2\tMesa\n"
+            "org.example.Codecs/x86_64/1\teee\t\t\n"
+            "org.example.Current/x86_64/stable\tfff\t1.0\tCurrent\n"
+            "\n"
+            "app/org.example.App/x86_64/stable\taa2\t1.1\tApp\n"
+            "app/org.example.Same/x86_64/stable\tbb2\t2.0\tSame\n"
+            "runtime/org.example.Platform.GL/x86_64/26.08\tdd2\t26.3\tMesa\n"
+            "runtime/org.example.Codecs/x86_64/1\tee2\t\t\n");
+        QVERIFY(list);
+        QStringList rows;
+        for (const QVariant &item : *list) {
+            const QVariantMap row = item.toMap();
+            QVERIFY(row.value(QStringLiteral("flatpak")).toBool());
+            // Nothing to fetch checksums from.
+            QVERIFY(!row.contains(QStringLiteral("source")));
+            rows.append(QStringList{row.value(QStringLiteral("name")).toString(), row.value(QStringLiteral("from")).toString(),
+                                    row.value(QStringLiteral("to")).toString()}.join(QLatin1Char('|')));
+        }
+        // Commits when there's no version, or it's the same. Runtimes also have their branch.
+        QCOMPARE(rows, QStringList({QStringLiteral("App|1.0|1.1"), QStringLiteral("Same|bbb|bb2"), QStringLiteral("Mesa 26.08|26.2|26.3"),
+                                    QStringLiteral("org.example.Codecs 1|eee|ee2")}));
+
+        // Installed for everyone and for the user, where only one of them is old.
+        for (const QByteArray &installed : {QByteArray("a/x/s\tnew\t2\tA\na/x/s\told\t1\tA\n"), QByteArray("a/x/s\told\t1\tA\na/x/s\tnew\t2\tA\n")}) {
+            const auto both = UpdatesWatcher::parseFlatpaks(0, installed + "\napp/a/x/s\tnew\t2\tA\n");
+            QVERIFY(both && both->size() == 1);
+            QCOMPARE(both->at(0).toMap().value(QStringLiteral("from")).toString(), QStringLiteral("1"));
+        }
+
+        // Nothing to update, nothing installed, then a failed check.
+        const auto none = UpdatesWatcher::parseFlatpaks(0, "org.example.App/x86_64/stable\taaa\t1.0\tApp\n\n");
+        QVERIFY(none && none->isEmpty());
+        const auto empty = UpdatesWatcher::parseFlatpaks(0, "\n");
+        QVERIFY(empty && empty->isEmpty());
+        QVERIFY(!UpdatesWatcher::parseFlatpaks(1, "org.example.App/x86_64/stable\taaa\t1.0\tApp\n\n"));
+    }
+
+    // Like Flatpak, this stand-in hides translations without --all. Updating includes them.
+    void testUpdatesFlatpakTranslations()
+    {
+        QTemporaryDir dir;
+        QFile f(dir.filePath(QStringLiteral("flatpak")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("#!/bin/sh\n"
+                "case \"$1\" in list) kind=; commit=old;; *) kind=runtime/; commit=new;; esac\n"
+                "printf '%sorg.example.Sdk/x86_64/1\\t%s\\t\\tSDK\\n' \"$kind\" $commit\n"
+                "case \" $* \" in *' --all '*) printf '%sorg.example.Sdk.Locale/x86_64/1\\t%s\\t\\tSDK translations\\n' \"$kind\" $commit;; esac\n");
+        f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        f.close();
+        QProcess p;
+        QProcessEnvironment env;
+        env.insert(QStringLiteral("PATH"), dir.path());
+        p.setProcessEnvironment(env);
+        p.start(QStringLiteral("/bin/bash"), {QStringLiteral("-c"), UpdatesWatcher::flatpakCheckScript()});
+        QVERIFY(p.waitForFinished(10000));
+        const auto list = UpdatesWatcher::parseFlatpaks(p.exitCode(), p.readAllStandardOutput());
+        QVERIFY(list);
+        QCOMPARE(list->size(), 2);
+        QCOMPARE(list->at(1).toMap().value(QStringLiteral("name")).toString(), QStringLiteral("SDK translations 1"));
+        QCOMPARE(list->at(1).toMap().value(QStringLiteral("from")).toString(), QStringLiteral("old"));
+    }
+
+    void testUpdatesTotal()
+    {
+        QCOMPARE(UpdatesWatcher::total(2, 3), 5);
+        QCOMPARE(UpdatesWatcher::total(0, 0), 0);
+        // One that failed doesn't hide the other's, but then it can't be said that all is up to date.
+        QCOMPARE(UpdatesWatcher::total(-1, 3), 3);
+        QCOMPARE(UpdatesWatcher::total(2, -1), 2);
+        QCOMPARE(UpdatesWatcher::total(-1, 0), -1);
+        QCOMPARE(UpdatesWatcher::total(0, -1), -1);
+        QCOMPARE(UpdatesWatcher::total(-1, -1), -1);
+    }
+
     void testAurLink()
     {
         const QString seen(40, QLatin1Char('a'));
@@ -685,33 +765,90 @@ private Q_SLOTS:
         const QString yay = UpdatesWatcher::upgradeScript(QStringLiteral("yay"));
         QVERIFY(yay.startsWith(QStringLiteral("if ! { sudo -k && sudo -v && yay -Syu --repo --sudoloop --noconfirm; }; then\n")));
         // Only Enter runs it again, and then it asks.
-        QVERIFY(yay.contains(QStringLiteral(" &&\n        { sudo -k && sudo -v && yay -Syu --repo || read ")));
+        QVERIFY(yay.contains(QStringLiteral(" &&\n        { sudo -k && sudo -v && yay -Syu --repo || { read ")));
         const QString pacman = UpdatesWatcher::upgradeScript(QString());
         QVERIFY(pacman.startsWith(QStringLiteral("if ! { sudo -k && sudo -v && sudo pacman -Syu --noconfirm; }; then\n")));
-        QVERIFY(pacman.contains(QStringLiteral(" &&\n        { sudo -k && sudo -v && sudo pacman -Syu || read ")));
+        QVERIFY(pacman.contains(QStringLiteral(" &&\n        { sudo -k && sudo -v && sudo pacman -Syu || { read ")));
 
         // It's asked for at the start here too, but not kept going for the build scripts.
         const QString aur = UpdatesWatcher::aurUpgradeScript(QStringLiteral("paru"));
         QVERIFY(aur.startsWith(QStringLiteral("if ! { sudo -k && sudo -v && paru -Sua --noconfirm; }; then\n")));
-        QVERIFY(aur.contains(QStringLiteral(" &&\n        { sudo -k && sudo -v && paru -Sua || read ")));
+        QVERIFY(aur.contains(QStringLiteral(" &&\n        { sudo -k && sudo -v && paru -Sua || { read ")));
         QVERIFY(!aur.contains(QStringLiteral("sudoloop")));
 
+        // Flatpaks on their own need no sudo.
+        const QString flatpaks = UpdatesWatcher::officialScript(false, true, QStringLiteral("yay"));
+        QVERIFY(flatpaks.contains(QStringLiteral("flatpak update -y")) && !flatpaks.contains(QStringLiteral("sudo")));
+        QCOMPARE(UpdatesWatcher::officialScript(true, false, QStringLiteral("yay")), yay);
+        QCOMPARE(UpdatesWatcher::officialScript(false, false, QStringLiteral("yay")), yay);
+        const QString both = UpdatesWatcher::officialScript(true, true, QStringLiteral("yay"));
+        QCOMPARE(both, yay + QStringLiteral(" && ") + flatpaks);
+
         // Konsole and systemd-run would fill in variables, and nothing forces a conflict.
-        for (const QString &script : {yay, pacman, aur}) {
+        for (const QString &script : {yay, pacman, aur, flatpaks, both}) {
             QVERIFY(!script.contains(QLatin1Char('$')));
             QVERIFY(!script.contains(QStringLiteral("--ask")) && !script.contains(QStringLiteral("--overwrite")));
         }
     }
 
+    // Runs the script for real, where the only programs it can find are stand-ins.
+    void testFlatpaksComeAfterPackages_data()
+    {
+        QTest::addColumn<bool>("packages");
+        QTest::addColumn<QString>("works");
+        QTest::addColumn<QByteArray>("input");
+        QTest::addColumn<QString>("ran");
+        const QString quiet = QStringLiteral("yay -Syu --repo --sudoloop --noconfirm"), ask = QStringLiteral("yay -Syu --repo"),
+                      flatpak = QStringLiteral("flatpak update -y");
+        const auto list = [](const QStringList &lines) { return lines.join(QLatin1Char('\n')); };
+        QTest::newRow("only flatpaks") << false << QString() << QByteArray() << flatpak;
+        QTest::newRow("both work") << true << quiet << QByteArray() << list({quiet, flatpak});
+        QTest::newRow("works with questions") << true << ask << QByteArray("\n") << list({quiet, ask, flatpak});
+        // Enter for the questions, then to close the window.
+        QTest::newRow("stops twice") << true << QString() << QByteArray("\n\n\n") << list({quiet, ask});
+        QTest::newRow("closed") << true << QString() << QByteArray() << quiet;
+    }
+    void testFlatpaksComeAfterPackages()
+    {
+        QFETCH(bool, packages);
+        QFETCH(QString, works);
+        QFETCH(QByteArray, input);
+        QFETCH(QString, ran);
+        QTemporaryDir dir;
+        const auto program = [&dir](const QString &name, const QByteArray &text) {
+            QFile f(dir.filePath(name));
+            return f.open(QIODevice::WriteOnly) && f.write("#!/bin/sh\n" + text) > 0 && f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        };
+        QVERIFY(program(QStringLiteral("sudo"), "exit 0\n"));
+        QVERIFY(program(QStringLiteral("yay"), "echo \"yay $*\" >> \"$LOG\"\n[ \"yay $*\" = \"$WORKS\" ]\n"));
+        QVERIFY(program(QStringLiteral("flatpak"), "echo \"flatpak $*\" >> \"$LOG\"\n"));
+        QProcess p;
+        QProcessEnvironment env;
+        env.insert(QStringLiteral("PATH"), dir.path());
+        env.insert(QStringLiteral("LOG"), dir.filePath(QStringLiteral("log")));
+        env.insert(QStringLiteral("WORKS"), works);
+        p.setProcessEnvironment(env);
+        p.start(QStringLiteral("/bin/bash"), {QStringLiteral("-c"), UpdatesWatcher::officialScript(packages, true, QStringLiteral("yay"))});
+        p.write(input);
+        p.closeWriteChannel();
+        QVERIFY(p.waitForFinished(10000));
+        QFile log(dir.filePath(QStringLiteral("log")));
+        QVERIFY(log.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(log.readAll()).trimmed(), ran);
+    }
+
     void testUpgradeTerminal()
     {
-        const QStringList terminal = UpdatesWatcher::terminalCommand(QStringLiteral("a b"), false);
-        QCOMPARE(terminal, QStringList({QStringLiteral("konsole"), QStringLiteral("--separate"), QStringLiteral("-e"),
-                                        QStringLiteral("bash"), QStringLiteral("-c"), QStringLiteral("a b")}));
-        const QStringList unit = UpdatesWatcher::terminalCommand(QStringLiteral("a b"), true);
+        const QString path = QStringLiteral("/usr/bin/alacritty");
+        const QStringList terminal = UpdatesWatcher::terminalCommand(path, QStringLiteral("a b"), false);
+        QCOMPARE(terminal, QStringList({path, QStringLiteral("-e"), QStringLiteral("bash"), QStringLiteral("-c"), QStringLiteral("a b")}));
+        const QStringList unit = UpdatesWatcher::terminalCommand(path, QStringLiteral("a b"), true);
         QCOMPARE(unit.first(), QStringLiteral("systemd-run"));
         QVERIFY(!unit.contains(QStringLiteral("--scope")));
-        QCOMPARE(unit.mid(unit.indexOf(QStringLiteral("konsole"))), terminal);
+        QCOMPARE(unit.mid(unit.indexOf(path)), terminal);
+        // Without a terminal there's nothing to start, so the island can say so.
+        QVERIFY(UpdatesWatcher::terminalCommand(QString(), QStringLiteral("a b"), true).isEmpty());
+        QVERIFY(UpdatesWatcher::terminalCommand(QString(), QStringLiteral("a b"), false).isEmpty());
     }
 };
 

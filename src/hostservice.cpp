@@ -1,5 +1,6 @@
 #include "hostservice.h"
 #include "islandversion.h"
+#include "terminals.h"
 
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
@@ -8,7 +9,6 @@
 #include <QFile>
 #include <QProcess>
 #include <QRegularExpression>
-#include <QStandardPaths>
 
 namespace
 {
@@ -88,15 +88,16 @@ void HostService::release()
     refresh();
 }
 
-bool HostService::openSwitch(bool toIsland)
+QStringList HostService::switchCommand(const QString &terminal, const QString &script, bool toIsland, const QString &binary)
+{
+    return Terminals::inUnit(Terminals::command(terminal, Terminals::thenWait({QStringLiteral("bash"), script,
+                                                                               toIsland ? QStringLiteral("enable") : QStringLiteral("disable"), binary})));
+}
+
+bool HostService::openSwitch(bool toIsland, const QString &terminal)
 {
     const QString script = QStringLiteral(ISLAND_SOURCE_DIR "/data/host-switch.sh");
-    if (!QFile::exists(script) || QStandardPaths::findExecutable(QStringLiteral("konsole")).isEmpty())
-        return false;
-    return QProcess::startDetached(QStringLiteral("systemd-run"),
-                                   {QStringLiteral("--user"), QStringLiteral("--collect"), QStringLiteral("--quiet"), QStringLiteral("konsole"),
-                                    QStringLiteral("--separate"), QStringLiteral("--hold"), QStringLiteral("-e"), QStringLiteral("bash"), script,
-                                    toIsland ? QStringLiteral("enable") : QStringLiteral("disable"), QStringLiteral(ISLAND_BINARY)});
+    return QFile::exists(script) && Terminals::start(switchCommand(Terminals::find(terminal), script, toIsland, QStringLiteral(ISLAND_BINARY)));
 }
 
 QStringList HostService::kdeSettingsArguments(const QString &desktopEntry, const QString &service, const QString &event)

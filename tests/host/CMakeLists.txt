@@ -10,7 +10,7 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS Gui Qml Quick DBus)
 find_package(KF6GlobalAccel REQUIRED)
 find_package(KF6Config REQUIRED)
 file(WRITE ${CMAKE_BINARY_DIR}/islandversion.h "#define ISLAND_SOURCE_DIR \"\"\n#define ISLAND_BINARY \"\"\n")
-add_executable(hosttest main.cpp ${SRC}/hostservice.cpp ${SRC}/hostservice.h ${SRC}/plasmahelper.cpp ${SRC}/plasmahelper.h
+add_executable(hosttest main.cpp ${SRC}/hostservice.cpp ${SRC}/hostservice.h ${SRC}/terminals.cpp ${SRC}/terminals.h ${SRC}/plasmahelper.cpp ${SRC}/plasmahelper.h
     ${SRC}/plasmashortcuts.cpp ${SRC}/plasmashortcuts.h
     ${SRC}/appnotifysettings.cpp ${SRC}/appnotifysettings.h)
 target_include_directories(hosttest PRIVATE ${SRC} ${CMAKE_BINARY_DIR})

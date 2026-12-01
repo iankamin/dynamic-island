@@ -14,7 +14,8 @@ class IslandUpdater : public QObject
 
     // The checkout is still there, with the tools to check it.
     Q_PROPERTY(bool supported READ supported CONSTANT)
-    // "", "checking", "current", "available", "updating" (handed to the terminal) or "failed".
+    // "", "checking", "current", "available", "updating" (handed to the terminal), "noTerminal"
+    // (there's none to hand it to) or "failed".
     Q_PROPERTY(QString state READ state NOTIFY changed)
     // What the new commits on main say, newest first.
     Q_PROPERTY(QStringList changes READ changes NOTIFY changed)
@@ -34,12 +35,13 @@ public:
     QString version() const { return m_commit.left(7); }
 
     Q_INVOKABLE void check();
-    // Opens a terminal (Konsole) that updates, builds, installs and restarts the island.
-    Q_INVOKABLE void update();
+    // Opens a terminal (the chosen one, see Terminals::find) that updates, builds, installs and
+    // restarts the island.
+    Q_INVOKABLE void update(const QString &terminal);
 
-    // The command update() runs. The terminal gets its own systemd unit: as part of the island's,
-    // restarting the island would close it halfway.
-    static QStringList updateCommand(const QString &script, const QString &source, const QString &build, const QString &binary);
+    // The command update() runs, given the terminal's path. The terminal gets its own systemd unit:
+    // as part of the island's, restarting the island would close it halfway.
+    static QStringList updateCommand(const QString &terminal, const QString &script, const QString &source, const QString &build, const QString &binary);
 
 Q_SIGNALS:
     void changed();
