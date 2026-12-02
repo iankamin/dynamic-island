@@ -51,6 +51,54 @@ TestCase {
         tryVerify(() => c.value >= held + 250000)
     }
 
+    // Like Plasma's browser integration after the browser paused the video: it still says it plays.
+    function test_a_player_that_says_it_plays_but_stays_put_holds_still() {
+        const p = createTemporaryObject(playerComp, tc)
+        const c = createTemporaryObject(clockComp, tc, { player: p })
+        tryVerify(() => c.value >= 4000000)
+        c.read(100000000)
+        compare(c.stalled, false)
+        wait(300)
+        c.read(100000000)
+        compare(c.stalled, true)
+        const held = c.value
+        compare(held, 100000000)
+        wait(300)
+        compare(c.value, held)
+        // Each read of the same position leaves it there, instead of counting on and jumping back.
+        c.read(100000000)
+        compare(c.value, held)
+        // Moving again, it counts again.
+        c.read(102000000)
+        compare(c.stalled, false)
+        tryVerify(() => c.value >= 102000000 + 200000)
+    }
+
+    function test_a_playing_player_read_as_it_moves_keeps_counting() {
+        const p = createTemporaryObject(playerComp, tc)
+        const c = createTemporaryObject(clockComp, tc, { player: p })
+        tryVerify(() => c.value >= 4000000)
+        c.read(10000000)
+        wait(200)
+        c.read(12000000)
+        compare(c.stalled, false)
+        tryVerify(() => c.value > 12100000)
+        // Paused, reading the same twice is only right.
+        p.playbackStatus = L.Status.Paused
+        c.read(20000000)
+        c.read(20000000)
+        compare(c.stalled, false)
+        compare(c.value, 20000000)
+        // A new song starts afresh.
+        p.playbackStatus = L.Status.Playing
+        c.read(30000000)
+        c.read(30000000)
+        compare(c.stalled, true)
+        p.track = "Another"
+        p.trackChanged()
+        tryCompare(c, "stalled", false)
+    }
+
     function test_a_seek_takes_the_players_position() {
         const p = createTemporaryObject(playerComp, tc)
         const c = createTemporaryObject(clockComp, tc, { player: p })

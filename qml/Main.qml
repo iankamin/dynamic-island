@@ -415,12 +415,12 @@ Window {
 
     ActivityWatcher {
         id: activityWatcher
-        enabled: prefs.idle.mode === "glances" && prefs.idle.activity
+        enabled: prefs.idle.mode === "glances" && (prefs.idle.activity || prefs.idle.activityChange)
     }
 
     DesktopWatcher {
         id: desktopWatcher
-        enabled: prefs.idle.mode === "glances" && prefs.idle.desktops
+        enabled: prefs.idle.mode === "glances" && (prefs.idle.desktops || prefs.idle.activityChange)
     }
 
     DodgeWatcher {
@@ -559,8 +559,8 @@ Window {
         function onSiteRead(identity, title, site, thumbnail) { source.setSite(identity, title, site, thumbnail) }
         function onPositionRead(identity, title, position) {
             if (source.player && source.player.identity === identity && (source.player.track || "") === title
-                    && L.positionKnown(position, source.player.length || 0) && Math.abs(island.songClock.value - position) > 250000)
-                island.songClock.moveTo(position)
+                    && L.positionKnown(position, source.player.length || 0))
+                island.songClock.read(position)
         }
     }
     Timer {
@@ -682,8 +682,10 @@ Window {
         colors: L.toList(prefs.tools.colors)
         onColorPickRequested: SystemStatus.pickColor()
         onCopyRequested: text => clipboardHistory.copyText(text)
-        extraTool: prefs.panel.extraTool
-        onExtraToolChanged: prefs.panel.extraTool = extraTool
+        pageLayout: L.pageLayout(prefs.panel.pages)
+        pagesOff: L.toList(prefs.panel.pagesOff)
+        recentPages: L.recentPages(prefs.panel.recentPages, prefs.panel.extraTool)
+        onPagesUsed: recent => prefs.panel.recentPages = JSON.stringify(recent)
         focus: true
         closeOnFocusLost: prefs.behaviour.closeOnFocusLost
         barHeight: prefs.shape.height
@@ -703,6 +705,7 @@ Window {
         onTuckedChanged: root.traceStep(tucked ? "hidden" : "shown")
         onEdgeGlowChanged: root.traceStep(edgeGlow ? "edge glow on" : "edge glow off")
         quickHidden: L.toList(prefs.quickButtons.hidden)
+        quickOrder: L.quickOrder(prefs.quickButtons.order)
         panelTime: prefs.panel.time
         panelDate: prefs.panel.date
         battery: SystemStatus.battery
@@ -712,7 +715,11 @@ Window {
         batteries: SystemStatus.batteries
         idleMode: prefs.idle.mode
         glances: ({ events: prefs.idle.events, battery: prefs.idle.battery, time: prefs.idle.time, weather: prefs.idle.weather, updates: prefs.idle.updates, todo: prefs.idle.todo, meetings: prefs.show.meetings,
-                    activity: prefs.idle.activity, desktops: prefs.idle.desktops, volumes: prefs.idle.volumes })
+                    activity: prefs.idle.activity, desktops: prefs.idle.desktops, volumes: prefs.idle.volumes, activityChange: prefs.idle.activityChange, notifications: prefs.idle.notifications,
+                    batteryLow: prefs.idle.batteryLow, deviceLow: prefs.idle.deviceLow, batteryCharging: prefs.idle.batteryCharging, batteryPlugged: prefs.idle.batteryPlugged })
+        pills: ({ music: prefs.idle.musicPill, timer: prefs.idle.timerPill, jobs: prefs.idle.jobsPill })
+        glanceLayout: L.glanceLayout(prefs.idle.layout)
+        previewGlances: settingsWindow.visible && settingsWindow.glancePreview
         busyOutputs: soundSource.busyOutputs
         kdeActivity: activityWatcher.activity
         onActivitySwitcherRequested: activityWatcher.openSwitcher()

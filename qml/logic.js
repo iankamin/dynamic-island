@@ -232,7 +232,7 @@ function batteryTooltip(percent, state, minutes, batteries) {
         })
         return ["Total: " + batteryTooltip(percent, state, minutes)].concat(lines).join("\n")
     }
-    const time = minutes >= 0 ? (minutes >= 60 ? Math.floor(minutes / 60) + " h" + (minutes % 60 ? " " + (minutes % 60) + " min" : "") : minutes + " min") : ""
+    const time = batteryTime(minutes)
     const parts = [percent + "%"]
     if (state === "Full" || (state !== "Discharging" && percent >= 100))
         parts.push("Fully charged")
@@ -243,6 +243,30 @@ function batteryTooltip(percent, state, minutes, batteries) {
     else if (state === "Discharging")
         parts.push(time ? time + " left" : "On battery")
     return parts.join(" · ")
+}
+
+// How long until full or empty: "1 h 20 min", "45 min", or "" when unknown (-1).
+function batteryTime(minutes) {
+    if (!(minutes >= 0))
+        return ""
+    return minutes >= 60 ? Math.floor(minutes / 60) + " h" + (minutes % 60 ? " " + (minutes % 60) + " min" : "") : minutes + " min"
+}
+
+// At this charge or less, on battery, the battery is low. plugged: the charger is in.
+var BATTERY_LOW = 15
+function isBatteryLow(percent, plugged) {
+    return percent >= 0 && percent <= BATTERY_LOW && !plugged
+}
+
+// What the plugged-in glance says beside the charge. state is the battery's sysfs status.
+function pluggedText(percent, state) {
+    if (state === "Full" || percent >= 100)
+        return "full"
+    if (state === "Charging")
+        return "charging"
+    if (state === "Not charging")
+        return "not charging"
+    return "plugged in"
 }
 
 // A power profile's name, as in Plasma's battery widget.
@@ -451,39 +475,58 @@ function toList(value) {
     return typeof value === "string" ? [value] : Array.from(value)
 }
 
-// What the idle pill shows, most urgent first: an event starting within 30 minutes,
-// low battery, then the time and weather the user chose, plus the pending update count when there is one.
+// What the idle pill shows. The overrides the user chose take the whole row, in Settings' order:
+// a switch of Activity, an event starting within 30 minutes, low battery on the laptop or a
+// Bluetooth device, each output's volume while more than one is playing, charging, plugged in, the
+// next task. Otherwise it's the clock: the glances the user chose, plus the pending update count
+// when there is one.
 function idleGlance(o) {
+    // A preview of the glances has no overrides.
+    const show = o.preview ? Object.assign({}, o.show, { activityChange: false, events: false, batteryLow: false, deviceLow: false,
+                                                         volumes: false, batteryCharging: false, batteryPlugged: false, todo: false })
+                           : o.show
+    // Just after switching Activity, for a moment: the desktops on the left and the Activity on the right.
+    if (show.activityChange && o.activityChanged && o.activity && o.activity.name)
+        return { kind: "activity", title: o.activity.name, showDesktops: !!o.desktops && o.desktops.length > 1 }
     const ev = o.event
-    if (o.show.events && ev && !ev.allDay) {
+    if (show.events && ev && !ev.allDay) {
         const start = new Date(ev.start)
         const mins = Math.ceil((start - o.now) / 60000)
         if (new Date(ev.end) > o.now && mins <= 30)
             return { kind: "event", title: ev.title, detail: mins <= 0 ? "now" : "in " + mins + " min", link: ev.link || "" }
     }
-    if (o.show.battery && o.battery >= 0 && o.battery <= 15 && !o.charging)
-        return { kind: "batteryLow", title: o.battery + "%", detail: "plug in" }
+    if (show.batteryLow && isBatteryLow(o.battery, o.charging))
+        return { kind: "batteryLow", title: o.battery + "%", detail: "plug in", icon: "battery-010" }
     const low = lowDevice(o.devices)
-    if (o.show.battery && low)
+    if (show.deviceLow && low)
         return { kind: "deviceLow", title: low.name, detail: low.battery + "%", icon: low.icon || "bluetooth" }
-    if (o.show.todo !== false && o.todo && o.todo.text)
-        return { kind: "todo", id: o.todo.id, title: o.todo.text, detail: "" }
-    const showTime = !!o.show.time
-    const showWeather = !!o.show.weather && !isNaN(o.temperature)
-    const showBattery = !!o.show.battery && o.battery >= 0
-    const showActivity = !!o.show.activity && !!o.activity && !!o.activity.name
-    // Like Plasma's pager, a single desktop shows nothing.
-    const showDesktops = !!o.show.desktops && !!o.desktops && o.desktops.length > 1
     // One output's volume is nothing special; several at once are easy to lose track of.
-    const showVolumes = !!o.show.volumes && !!o.volumes && o.volumes.length > 1
-    if (!showTime && !showWeather && !showBattery && !showActivity && !showDesktops && !showVolumes)
+    if (show.volumes && o.volumes && o.volumes.length > 1)
+        return { kind: "volumes", count: o.volumes.length }
+    // charging only means plugged in: a battery held at a charge limit isn't charging.
+    if (show.batteryCharging && o.battery >= 0 && o.battery < 100 && o.charging && o.batteryState === "Charging") {
+        const time = batteryTime(o.batteryMinutes)
+        return { kind: "batteryCharging", title: o.battery + "%", detail: time ? time + " until full" : "charging", icon: batteryIcon(o.battery, true) }
+    }
+    if (show.batteryPlugged && o.battery >= 0 && o.charging)
+        return { kind: "batteryPlugged", title: o.battery + "%", detail: pluggedText(o.battery, o.batteryState), icon: batteryIcon(o.battery, true) }
+    if (show.todo !== false && o.todo && o.todo.text)
+        return { kind: "todo", id: o.todo.id, title: o.todo.text, detail: "" }
+    const showTime = !!show.time
+    const showWeather = !!show.weather && !isNaN(o.temperature)
+    const showBattery = !!show.battery && o.battery >= 0
+    const showActivity = !!show.activity && !!o.activity && !!o.activity.name
+    // Like Plasma's pager, a single desktop shows nothing.
+    const showDesktops = !!show.desktops && !!o.desktops && o.desktops.length > 1
+    if (!showTime && !showWeather && !showBattery && !showActivity && !showDesktops)
         return { kind: "none" }
     const time = String(o.now.getHours()).padStart(2, "0") + ":" + String(o.now.getMinutes()).padStart(2, "0")
-    const updates = o.show.updates && o.updates > 0 ? o.updates : 0
-    const aurUpdates = o.show.updates && o.aurUpdates > 0 ? o.aurUpdates : 0
+    const updates = show.updates && o.updates > 0 ? o.updates : 0
+    const aurUpdates = show.updates && o.aurUpdates > 0 ? o.aurUpdates : 0
+    // A low battery only puts a "!" in the ring; the battery glances above can take the row instead.
     return { kind: "clock", time: time, showTime: showTime, showWeather: showWeather, showBattery: showBattery,
-             updates: updates, aurUpdates: aurUpdates,
-             showActivity: showActivity, showDesktops: showDesktops, showVolumes: showVolumes }
+             lowBattery: showBattery && isBatteryLow(o.battery, o.charging), updates: updates, aurUpdates: aurUpdates,
+             showActivity: showActivity, showDesktops: showDesktops }
 }
 
 // The idle pill's pager: at most this many desktops, with this gap between their pills.
@@ -537,11 +580,6 @@ function pagerWidth(desktops, scale) {
     return desktops.reduce((w, d) => w + pagerPillWidth(d.number, scale), 0) + Math.max(0, desktops.length - 1) * PAGER_GAP
 }
 
-// How many update counts a glance shows: official and AUR packages have one each.
-function updateCounts(glance) {
-    return (glance.updates > 0 ? 1 : 0) + (glance.aurUpdates > 0 ? 1 : 0)
-}
-
 // What the Updates tab says beside a heading; count is -1 before the first answer.
 function updatesText(count) {
     return count < 0 ? "not checked yet" : count === 0 ? "up to date" : count === 1 ? "1 update" : count + " updates"
@@ -586,19 +624,8 @@ function checksumText(state) {
     return { skips: "SKIPS CHECKSUM", checking: "Checking…", failed: "CHECKSUM UNKNOWN" }[state] || ""
 }
 
-// The least width for a clock glance: its row, and the battery ring at the right end when there
-// is one. The row then sits shift px left of the middle.
-function clockRoom(rowWidth, ring, shift) {
-    if (!ring)
-        return Math.ceil(rowWidth) + 24
-    return Math.ceil(2 * Math.max(rowWidth / 2 + shift + 8, rowWidth / 2 - shift + 8 + ring + 12))
-}
 
-// The least width for a clock glance with the Activity or the desktops: they're 12 px from the left
-// end, and the battery ring (0 without one) as far from the right, with a gap to what's between them.
-function endsRoom(left, middle, ring, gap) {
-    return Math.ceil(12 + left + (middle > 0 ? gap + middle : 0) + (ring > 0 ? gap + ring : 0) + 12)
-}
+
 
 // What can stay in the middle of the screen while the island is idle.
 var CENTERING = [
@@ -606,6 +633,217 @@ var CENTERING = [
     { key: "middle", label: "The time, or whatever's in the middle", hint: "Each side is as wide as it needs to be, so the island itself can be off-centre." },
     { key: "both", label: "Both", hint: "Both sides are as wide as the wider one." }
 ]
+
+// ── Arranging things in Settings: keys in named groups, in order. ──
+
+// Known keys in their groups, as saved: unknown keys are dropped, a repeated one keeps its first
+// place, and a key missing from every group joins its default group at the end. defaults is
+// { group: [keys] }, and also says which groups there are.
+function arrangement(saved, defaults) {
+    const out = {}
+    const seen = new Set()
+    const known = new Set([].concat(...Object.values(defaults)))
+    for (const group in defaults) {
+        out[group] = []
+        const list = saved && Array.isArray(saved[group]) ? saved[group] : []
+        for (const key of list) {
+            if (known.has(key) && !seen.has(key)) {
+                seen.add(key)
+                out[group].push(key)
+            }
+        }
+    }
+    for (const group in defaults) {
+        for (const key of defaults[group]) {
+            if (!seen.has(key)) {
+                seen.add(key)
+                out[group].push(key)
+            }
+        }
+    }
+    return out
+}
+// The same from the JSON text it's saved as.
+function parseArrangement(text, defaults) {
+    try {
+        return arrangement(JSON.parse(text || "{}"), defaults)
+    } catch (e) {
+        return arrangement(null, defaults)
+    }
+}
+// key moved to place `at` of group `to`, out of wherever it was.
+function arrangeMove(placement, key, to, at) {
+    const out = {}
+    for (const group in placement)
+        out[group] = (placement[group] || []).filter(k => k !== key)
+    if (!out[to])
+        out[to] = []
+    out[to].splice(Math.max(0, Math.min(at, out[to].length)), 0, key)
+    return out
+}
+
+// ── The idle island's glances, each in one of three sections. ──
+
+var GLANCE_SECTIONS = [
+    { key: "left", title: "Left Glance" },
+    { key: "center", title: "Center Glance" },
+    { key: "right", title: "Right Glance" }
+]
+// pref: its on/off switch in Prefs.idle. The pills only show while theirs is going on, and new
+// notifications while there are some.
+var GLANCES = [
+    { key: "activity", label: "Current Activity", icon: "activities", pref: "activity" },
+    { key: "desktops", label: "Virtual desktops (click one to switch to it)", icon: "virtual-desktops", pref: "desktops" },
+    { key: "time", label: "Time", icon: "clock", pref: "time" },
+    { key: "weather", label: "Weather", icon: "weather-few-clouds", pref: "weather" },
+    { key: "updates", label: "Pending system updates", icon: "update-none", pref: "updates" },
+    { key: "music", label: "Music", icon: "media-playback-start", pref: "musicPill" },
+    { key: "timer", label: "Timer", icon: "chronometer", pref: "timerPill" },
+    { key: "jobs", label: "Downloads, copies and extractions", icon: "download", pref: "jobsPill" },
+    { key: "notifications", label: "New notifications (click to see them)", icon: "notifications", pref: "notifications" },
+    { key: "battery", label: "Battery (with a ! in it at 15% or less, on battery)", icon: "battery-080", pref: "battery" }
+]
+var GLANCE_LAYOUT = { left: ["activity", "desktops"], center: ["time", "weather", "updates"], right: ["music", "timer", "jobs", "notifications", "battery"] }
+var PILLS = ["music", "timer", "jobs"]
+// There whatever the glance is, while they have something to show (going lists them).
+var LIVE_GLANCES = PILLS.concat(["notifications"])
+function glanceLayout(text) {
+    return parseArrangement(text, GLANCE_LAYOUT)
+}
+// Where each one goes on the island. Without the glances the middle is the animation's (or
+// empty), so pills put there go to the right end, before what's already there.
+function placedGlances(layout, glancesShown) {
+    if (glancesShown)
+        return layout
+    return { left: layout.left, center: layout.center.filter(k => !PILLS.includes(k)),
+             right: layout.center.filter(k => PILLS.includes(k)).concat(layout.right) }
+}
+// Whether a glance takes the place of the others.
+function isOverride(glance) {
+    return !!glance && glance.kind !== "clock" && glance.kind !== "none"
+}
+// Whether one has something to show: a pill while its activity is going on, unless an override
+// glance has the island; new notifications while there are some (going lists those); the others
+// only on the clock glance, while the glances are shown.
+function glanceShown(key, glance, going, glancesShown) {
+    if (PILLS.includes(key))
+        return (going || []).includes(key) && !(glancesShown && isOverride(glance))
+    if (key === "notifications")
+        return (going || []).includes(key)
+    if (!glancesShown || !glance || glance.kind !== "clock")
+        return false
+    switch (key) {
+    case "activity": return !!glance.showActivity
+    case "desktops": return !!glance.showDesktops
+    case "time": return !!glance.showTime
+    case "weather": return !!glance.showWeather
+    case "updates": return glance.updates > 0 || glance.aurUpdates > 0
+    case "battery": return !!glance.showBattery
+    }
+    return false
+}
+// What shows in each section, in order.
+function shownGlances(placed, glance, going, glancesShown) {
+    const shown = keys => keys.filter(k => glanceShown(k, glance, going, glancesShown))
+    return { left: shown(placed.left), center: shown(placed.center), right: shown(placed.right) }
+}
+// In a preview, every one that's on (enabled lists them), whether or not it has something to show.
+function previewGlances(placed, enabled) {
+    const on = keys => keys.filter(k => enabled.includes(k))
+    return { left: on(placed.left), center: on(placed.center), right: on(placed.right) }
+}
+// A thin line goes between two glances side by side; the pills, the notifications chip and the
+// battery ring are shapes of their own.
+function glanceDivider(before, key) {
+    const shape = k => LIVE_GLANCES.includes(k) || k === "battery"
+    return !!before && !shape(before) && !shape(key)
+}
+
+// How far the idle island's middle row stays from each end: 12 px, plus what's at that end (0
+// when nothing is) and a gap. chips are at the very right end: new notifications, the mic and camera.
+function idleEnds(left, right, chips, gap) {
+    return { left: 12 + (left > 0 ? left + gap : 0), right: 12 + chips + (right > 0 ? right + gap : 0) }
+}
+// The least width for what's in the middle (0 for nothing) between those ends. With nothing in
+// the middle, things at both ends only need one gap between them.
+function idleRoom(middle, ends, gap, bothEnds) {
+    return Math.ceil(ends.left + middle + ends.right - (middle <= 0 && bothEnds ? gap : 0))
+}
+
+// ── The panel's pages. ──
+
+var PAGES = [
+    { key: "home", label: "Home", icon: "go-home" },
+    { key: "music", label: "Music", icon: "media-playback-start" },
+    { key: "timer", label: "Timer", icon: "chronometer" },
+    { key: "mixer", label: "Sound Mixer", icon: "view-media-equalizer" },
+    { key: "notifications", label: "Notifications", icon: "notifications" },
+    { key: "todo", label: "To-Do", icon: "view-list-symbolic" },
+    { key: "clipboard", label: "Clipboard", icon: "edit-paste-symbolic" },
+    { key: "notes", label: "Notes", icon: "document-edit-symbolic" },
+    { key: "shelf", label: "Shelf", icon: "folder-download-symbolic" },
+    { key: "links", label: "Quick links", icon: "link-symbolic" },
+    { key: "color", label: "Colour picker", icon: "color-picker-symbolic" },
+    { key: "updates", label: "Updates", icon: "update-none" }
+]
+var PAGE_GROUPS = [
+    { key: "bar", title: "Always in the bar" },
+    { key: "menu", title: "In the ⋯ menu" }
+]
+var PAGE_LAYOUT = { bar: ["home", "music", "timer", "mixer", "notifications", "todo"], menu: ["clipboard", "notes", "shelf", "links", "color", "updates"] }
+// Off until turned on: Updates opens from the count on the idle island.
+var PAGES_OFF = ["updates"]
+// How many of the ⋯ menu's pages the bar shows too: the ones used last.
+var RECENT_PAGES = 2
+function pageLayout(text) {
+    return parseArrangement(text, PAGE_LAYOUT)
+}
+function pageInfo(key) {
+    return PAGES.find(p => p.key === key) || { key: key, label: key, icon: "" }
+}
+// The tabs: the bar's pages, then the menu's last used ones (recent, most recent first), filled
+// up from the menu's order, but in that order. off are left out, and so are those in absent
+// (Notifications while they aren't kept). menu is everything the ⋯ menu lists.
+function panelTabs(layout, off, recent, absent) {
+    const on = k => !(off || []).includes(k) && !(absent || []).includes(k)
+    const bar = layout.bar.filter(on)
+    const menu = layout.menu.filter(on)
+    const picked = (recent || []).filter(k => menu.includes(k)).slice(0, RECENT_PAGES)
+    for (const k of menu)
+        if (picked.length < RECENT_PAGES && !picked.includes(k))
+            picked.push(k)
+    return { bar: bar, recent: menu.filter(k => picked.includes(k)), menu: menu }
+}
+// The pages used last, most recent first, after key is opened.
+function usedPage(recent, key) {
+    return [key].concat((recent || []).filter(k => k !== key)).slice(0, PAGES.length)
+}
+// The same from the JSON it's saved as; before there was any, the one page the bar had room for.
+function recentPages(text, legacy) {
+    try {
+        const list = JSON.parse(text || "null")
+        if (Array.isArray(list))
+            return list.filter(k => typeof k === "string")
+    } catch (e) {
+    }
+    return legacy ? [legacy] : []
+}
+
+// ── Quick buttons, in the panel's top right. ──
+
+var QUICK_BUTTONS = [
+    { key: "battery", label: "Battery", icon: "battery-080" },
+    { key: "volume", label: "Volume", icon: "audio-volume-high" },
+    { key: "wifi", label: "Wi-Fi", icon: "network-wireless" },
+    { key: "bluetooth", label: "Bluetooth", icon: "network-bluetooth" },
+    { key: "dnd", label: "Do not disturb", icon: "notifications-disabled" },
+    { key: "awake", label: "Keep screen awake", icon: "system-suspend-inhibited" },
+    { key: "screenshot", label: "Screenshot", icon: "camera-photo-symbolic" },
+    { key: "lock", label: "Lock screen", icon: "system-lock-screen-symbolic" }
+]
+function quickOrder(text) {
+    return parseArrangement(text, { buttons: QUICK_BUTTONS.map(b => b.key) }).buttons
+}
 
 // How far the idle pill reaches to either side of the centre of what's in its middle: half its
 // usual width (base), or more if what's at that end needs it.
@@ -623,29 +861,6 @@ function middleX(width, size, left, right) {
 var VOLUME_WIDTH = 16 + 4 + 34
 var VOLUME_GAP = 8
 
-// The room the idle pill needs for a clock glance with the Activity, the desktops or the outputs'
-// volumes in it, 0 without any. Groups are 7 px either side of a 1 px line. The battery ring sits
-// outside the centred row. scale is for a 16 px line; nameWidth is measured at its real size.
-function workspaceRoom(glance, nameWidth, desktops, volumes, scale) {
-    if (glance.kind !== "clock" || (!glance.showActivity && !glance.showDesktops && !glance.showVolumes))
-        return 0
-    const px = n => Math.ceil(n * (scale || 1))
-    const groups = []
-    if (glance.showActivity)
-        groups.push(px(16) + px(7) + nameWidth)
-    if (glance.showDesktops)
-        groups.push(pagerWidth(desktops, scale))
-    if (glance.showTime)
-        groups.push(px(40))
-    if (glance.showWeather)
-        groups.push(px(16) + px(7) + px(32))
-    const counts = updateCounts(glance)
-    if (counts > 0)
-        groups.push(counts * (px(16) + px(7) + px(24)) + (counts - 1) * px(7))
-    if (glance.showVolumes)
-        groups.push(volumes * px(VOLUME_WIDTH) + (volumes - 1) * px(VOLUME_GAP))
-    return Math.ceil(groups.reduce((a, b) => a + b, 0)) + (groups.length - 1) * (2 * px(7) + 1) + px(glance.showBattery ? 56 : 32)
-}
 
 // "Ryzen HD Audio Controller Speaker" → "Speaker": the port name when the device name ends with it.
 function deviceLabel(description, portDescription) {
@@ -780,7 +995,7 @@ function pomodoroMessage(ended, next, minutes) {
 function lowDevice(devices) {
     let low = null
     for (const d of devices || [])
-        if (d.battery >= 0 && d.battery <= 15 && (!low || d.battery < low.battery))
+        if (d.battery >= 0 && d.battery <= BATTERY_LOW && (!low || d.battery < low.battery))
             low = d
     return low
 }

@@ -30,11 +30,19 @@ QtObject {
     property bool counting: false
     // The speed of the running count; follows rate the same way.
     property real countRate: 1
+    // A player can say it plays when it doesn't, as Plasma's browser integration does after the
+    // browser paused the video. Its position stays put then: read twice the same while it says it
+    // plays, the count waits until the position moves again. Counted on, it would jump back with
+    // each read.
+    property bool stalled: false
+    property real lastRead: -1
 
     // Takes the player's own position: when the clock gets a player, and after a jump.
     function sync() {
         base = player ? player.position || 0 : 0
         at = Date.now()
+        stalled = false
+        lastRead = -1
         counting = playing
         countRate = rate
         tick++
@@ -45,9 +53,21 @@ QtObject {
         const now = base + (counting ? (Date.now() - at) * 1000 * countRate : 0)
         base = length > 0 ? Math.min(now, length) : now
         at = Date.now()
-        counting = playing
+        counting = playing && !stalled
         countRate = rate
         tick++
+    }
+    // The position read from the player itself (MprisSeeks), in microseconds.
+    function read(us) {
+        const same = us === lastRead
+        lastRead = us
+        const now = playing && same
+        if (now !== stalled) {
+            stalled = now
+            hold()
+        }
+        if (Math.abs(value - us) > 250000)
+            moveTo(us)
     }
     // Called after telling the player to seek: not every player reports the jump.
     function moveTo(us) {

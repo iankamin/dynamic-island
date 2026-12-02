@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls as QQC
 import "logic.js" as L
 
 Column {
@@ -29,6 +30,19 @@ Column {
             radius: 10
             source: card.player ? card.artUrl : ""
             fallbackIcon: L.playerIcon(card.player, card.siteIcon)
+            // Brings forward what's playing, like the Music tab's Open button.
+            MouseArea {
+                id: coverArea
+                objectName: "cardCoverArea"
+                anchors.fill: parent
+                enabled: card.player !== null && !!card.player.canRaise
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: card.player.Raise()
+            }
+            QQC.ToolTip.visible: coverArea.enabled && coverArea.containsMouse
+            QQC.ToolTip.text: card.player ? "Open " + card.player.identity : ""
+            QQC.ToolTip.delay: 500
         }
         Column {
             width: parent.width - 68

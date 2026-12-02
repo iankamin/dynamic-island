@@ -184,6 +184,153 @@ TestCase {
         prefs.behaviour.activityPills = true
     }
 
+    // Drags a row of an ArrangeList by its handle until the pointer is at y in the list.
+    function dragRow(list, key, y) {
+        const handle = findChild(list, list.names + "Handle-" + key)
+        const from = handle.mapToItem(list, handle.width / 2, handle.height / 2)
+        mousePress(list, from.x, from.y)
+        for (let i = 1; i <= 6; ++i)
+            mouseMove(list, from.x, from.y + (y - from.y) * i / 6)
+        mouseRelease(list, from.x, y)
+        // The rows are made again for the new order; the old ones go on the next turn of the event loop.
+        wait(20)
+    }
+    function middleOf(list, name) {
+        const it = findChild(list, name)
+        return it.mapToItem(list, 0, it.height / 2).y
+    }
+
+    function test_glances_in_three_sections_and_overrides() {
+        const { prefs, win } = make()
+        win.page = 3
+        const find = name => findChild(win.contentItem, name)
+        prefs.idle.mode = "glances"
+        prefs.behaviour.activityPills = true
+        prefs.idle.layout = ""
+        const list = find("glancesArrange")
+        tryCompare(list, "visible", true)
+        // Left, center, then right, each in the usual order.
+        const order = ["Group-left", "Row-activity", "Row-desktops", "Group-center", "Row-time", "Row-weather", "Row-updates",
+                       "Group-right", "Row-music", "Row-timer", "Row-jobs", "Row-notifications", "Row-battery"].map(n => findChild(list, list.names + n))
+        for (let i = 1; i < order.length; ++i)
+            verify(order[i].mapToItem(null, 0, 0).y > order[i - 1].mapToItem(null, 0, 0).y, order[i].objectName)
+        compare(findChild(list, list.names + "Group-center").children[0].children[0].text, "Center Glance")
+        // Ticking a box turns that glance on or off.
+        const box = key => findChild(list, list.names + "Box-" + key)
+        compare(box("music").checked, true)
+        mouseClick(box("music"))
+        compare(prefs.idle.musicPill, false)
+        mouseClick(box("music"))
+        compare(prefs.idle.musicPill, true)
+        mouseClick(box("updates"))
+        compare(prefs.idle.updates, true)
+        mouseClick(box("updates"))
+        compare(prefs.idle.updates, false)
+        // Moving the battery to the left, before the Activity, and the time to the right.
+        dragRow(list, "battery", middleOf(list, list.names + "Row-activity") - 3)
+        compare(L.glanceLayout(prefs.idle.layout).left, ["battery", "activity", "desktops"])
+        compare(L.glanceLayout(prefs.idle.layout).right, ["music", "timer", "jobs", "notifications"])
+        dragRow(list, "time", list.height - 3)
+        compare(L.glanceLayout(prefs.idle.layout).center, ["weather", "updates"])
+        compare(L.glanceLayout(prefs.idle.layout).right, ["music", "timer", "jobs", "notifications", "time"])
+        // New notifications can go anywhere too, and be turned off.
+        dragRow(list, "notifications", middleOf(list, list.names + "Row-weather") - 3)
+        compare(L.glanceLayout(prefs.idle.layout).center, ["notifications", "weather", "updates"])
+        mouseClick(box("notifications"))
+        compare(prefs.idle.notifications, false)
+        mouseClick(box("notifications"))
+        compare(prefs.idle.notifications, true)
+        // The pills only while they're pills; beside an animation, only the pills.
+        prefs.behaviour.activityPills = false
+        compare(box("music").enabled, false)
+        compare(box("time").enabled, true)
+        verify(find("glancesHint").text.includes("Behaviour"))
+        prefs.behaviour.activityPills = true
+        prefs.idle.mode = "animation"
+        compare(box("time").enabled, false)
+        compare(box("music").enabled, true)
+        compare(find("override-events").visible, false)
+        prefs.idle.mode = "glances"
+        // The overrides, in the order they win.
+        const keys = ["activityChange", "events", "batteryLow", "deviceLow", "volumes", "batteryCharging", "batteryPlugged", "todo"]
+        const boxes = keys.map(key => find("override-" + key))
+        compare(boxes.map(b => b.checked), [true, true, false, true, true, false, false, true])
+        // Volumes aren't one of the glances any more.
+        compare(findChild(list, list.names + "Row-volumes"), null)
+        for (let i = 1; i < boxes.length; ++i)
+            verify(boxes[i].mapToItem(null, 0, 0).y > boxes[i - 1].mapToItem(null, 0, 0).y, keys[i])
+        verify(boxes[0].mapToItem(null, 0, 0).y > list.mapToItem(null, 0, list.height).y)
+        mouseClick(boxes[2])
+        compare(prefs.idle.batteryLow, true)
+        mouseClick(boxes[2])
+        compare(prefs.idle.batteryLow, false)
+        prefs.idle.layout = ""
+    }
+
+    function test_glance_preview_lasts_while_the_window_is_open() {
+        const { prefs, win } = make()
+        win.page = 3
+        const box = findChild(win.contentItem, "glancePreview")
+        tryCompare(box, "visible", true)
+        compare(box.checked, false)
+        mouseClick(box)
+        compare(win.glancePreview, true)
+        verify(findChild(win.contentItem, "glancesHint").text.includes("preview"))
+        win.close()
+        compare(win.glancePreview, false)
+        win.show()
+        compare(box.checked, false)
+    }
+
+    function test_width_when_empty_goes_up_to_the_panels() {
+        const { prefs, win } = make()
+        win.page = 0
+        const row = findChild(win.contentItem, "idleWidthSlider")
+        compare([row.from, row.to], [100, 860])
+        const slider = row.children.find(c => c.stepSize !== undefined)
+        tryCompare(slider, "visible", true)
+        // All the way right.
+        mouseDrag(slider, 5, slider.height / 2, slider.width + 50, 0)
+        compare(prefs.shape.idleWidth, 860)
+        prefs.shape.idleWidth = 180
+    }
+
+    function test_panel_pages_and_quick_buttons() {
+        const { prefs, win } = make()
+        win.page = 6
+        const find = name => findChild(win.contentItem, name)
+        prefs.panel.pages = ""
+        prefs.panel.pagesOff = ["updates"]
+        prefs.quickButtons.order = ""
+        prefs.quickButtons.hidden = []
+        const pages = find("pagesArrange")
+        tryCompare(pages, "visible", true)
+        const box = (list, key) => findChild(list, list.names + "Box-" + key)
+        // Every page, on unless switched off.
+        compare(box(pages, "home").checked, true)
+        compare(box(pages, "updates").checked, false)
+        mouseClick(box(pages, "timer"))
+        compare(L.toList(prefs.panel.pagesOff).sort(), ["timer", "updates"])
+        mouseClick(box(pages, "timer"))
+        compare(L.toList(prefs.panel.pagesOff), ["updates"])
+        // From the menu to the bar, after Home.
+        dragRow(pages, "notes", middleOf(pages, pages.names + "Row-music") - 3)
+        compare(L.pageLayout(prefs.panel.pages).bar.slice(0, 3), ["home", "notes", "music"])
+        compare(L.pageLayout(prefs.panel.pages).menu.includes("notes"), false)
+        // And Home to the end of the menu.
+        dragRow(pages, "home", pages.height - 3)
+        compare(L.pageLayout(prefs.panel.pages).menu[L.pageLayout(prefs.panel.pages).menu.length - 1], "home")
+        // Quick buttons: lock first, and one hidden.
+        const buttons = find("buttonsArrange")
+        dragRow(buttons, "lock", middleOf(buttons, buttons.names + "Row-battery") - 3)
+        compare(L.quickOrder(prefs.quickButtons.order).slice(0, 2), ["lock", "battery"])
+        mouseClick(box(buttons, "wifi"))
+        compare(L.toList(prefs.quickButtons.hidden), ["wifi"])
+        prefs.panel.pages = ""
+        prefs.quickButtons.order = ""
+        prefs.quickButtons.hidden = []
+    }
+
     function test_notification_host() {
         const { prefs, win } = make()
         const find = name => findChild(win.contentItem, name)

@@ -204,7 +204,7 @@ TestCase {
 
     function test_idle_glance_order() {
         const now = new Date(2026, 9, 23, 16, 35)
-        const all = { events: true, battery: true, time: true, weather: true }
+        const all = { events: true, battery: true, batteryLow: true, deviceLow: true, time: true, weather: true }
         const soon = { title: "Gym", start: new Date(2026, 9, 23, 17, 0), end: new Date(2026, 9, 23, 18, 0), allDay: false }
         const base = { now: now, show: all, event: null, battery: 80, charging: false, temperature: 32 }
         const g = (over) => L.idleGlance(Object.assign({}, base, over))
@@ -218,8 +218,17 @@ TestCase {
         compare(g({ event: soon, show: Object.assign({}, all, { events: false }) }).kind, "clock")
 
         compare(g({ battery: 12 }).kind, "batteryLow")
+        compare(g({ battery: 15 }).kind, "batteryLow")
+        compare(g({ battery: 16 }).kind, "clock")
         compare(g({ battery: 12, charging: true }).kind, "clock")
         compare(g({ event: soon, battery: 12 }).kind, "event")
+        // Without its own override, a low battery only marks the ring.
+        const ringOnly = Object.assign({}, all, { batteryLow: false })
+        compare(g({ battery: 12, show: ringOnly }).kind, "clock")
+        compare(g({ battery: 12, show: ringOnly }).lowBattery, true)
+        compare(g({ battery: 12, charging: true, show: ringOnly }).lowBattery, false)
+        compare(g({ battery: 40, show: ringOnly }).lowBattery, false)
+        compare(g({ battery: 12, show: Object.assign({}, ringOnly, { battery: false }) }).lowBattery, false)
 
         // A Bluetooth device running low comes after the laptop's battery, before tasks.
         const buds = [{ name: "Noise Earbuds", battery: 12, icon: "audio-headset" }]
@@ -229,6 +238,7 @@ TestCase {
         compare(g({ devices: buds, battery: 12 }).kind, "batteryLow")
         compare(g({ devices: buds, todo: { id: "t", text: "x" } }).kind, "deviceLow")
         compare(g({ devices: [{ name: "Mouse", battery: 40 }] }).kind, "clock")
+        compare(g({ devices: buds, show: Object.assign({}, all, { deviceLow: false }) }).kind, "clock")
 
         // The next task comes after events and low battery, before the clock.
         const task = { id: "t1", text: "Send invoice", done: false }
@@ -253,8 +263,6 @@ TestCase {
         compare(g({ updates: -1, show: Object.assign({}, all, { updates: true }) }).updates, 0)
         compare(g({ aurUpdates: 2 }).aurUpdates, 0)
         compare(g({ aurUpdates: 2, show: Object.assign({}, all, { updates: true }) }).aurUpdates, 2)
-        compare(L.updateCounts({ kind: "none" }), 0)
-        compare(L.updateCounts({ updates: 4, aurUpdates: 2 }), 2)
         const pkgbuild = sums => "# sha256sums=('SKIP')\npkgname=foo\nsource=(a b)\nsha256sums=(" + sums + ")\nSKIP_TESTS=1\n"
         compare(L.pkgbuildChecksums(pkgbuild("'12ab' '34cd'")), "ok")
         for (const sums of ["'12ab' 'SKIP'", "'12ab'\n  SKIP", "\"SKIP\""])
@@ -273,6 +281,125 @@ TestCase {
         compare([-1, 0, 1, 5].map(L.updatesText), ["not checked yet", "up to date", "1 update", "5 updates"])
         compare(g({ show: { events: true, battery: true, time: false, weather: false } }).kind, "clock")
         compare(g({ show: { events: true, battery: false, time: false, weather: false } }).kind, "none")    }
+
+    function test_idle_glance_charging_and_plugged_in() {
+        const show = { time: true, battery: true, batteryLow: true, batteryCharging: true, batteryPlugged: true }
+        const g = (over) => L.idleGlance(Object.assign({ now: new Date(2026, 9, 23, 16, 35), show: show, battery: 62, charging: true,
+                                                         batteryState: "Charging", batteryMinutes: 80, temperature: NaN }, over))
+        compare(g({}).kind, "batteryCharging")
+        compare(g({}).title, "62%")
+        compare(g({}).detail, "1 h 20 min until full")
+        compare(g({}).icon, "battery-060-charging")
+        compare(g({ batteryMinutes: -1 }).detail, "charging")
+        // Held at a charge limit, or full: plugged in, but not charging.
+        compare(g({ batteryState: "Not charging" }).kind, "batteryPlugged")
+        compare(g({ batteryState: "Not charging" }).detail, "not charging")
+        compare(g({ battery: 100, batteryState: "Full" }).kind, "batteryPlugged")
+        compare(g({ battery: 100, batteryState: "Full" }).detail, "full")
+        compare(g({ batteryState: "Unknown" }).detail, "plugged in")
+        // With only plugged in chosen, it covers charging too.
+        const plugged = Object.assign({}, show, { batteryCharging: false })
+        compare(g({ show: plugged }).kind, "batteryPlugged")
+        compare(g({ show: plugged }).detail, "charging")
+        compare(g({ show: Object.assign({}, plugged, { batteryPlugged: false }) }).kind, "clock")
+        // On battery, or without one, neither.
+        compare(g({ charging: false, batteryState: "Discharging" }).kind, "clock")
+        compare(g({ battery: -1 }).kind, "clock")
+        // After low battery and events, before tasks.
+        const task = { id: "t1", text: "Send invoice", done: false }
+        compare(g({ show: Object.assign({}, show, { todo: true }), todo: task }).kind, "batteryCharging")
+        const soon = { title: "Gym", start: new Date(2026, 9, 23, 17, 0), end: new Date(2026, 9, 23, 18, 0), allDay: false }
+        compare(g({ show: Object.assign({}, show, { events: true }), event: soon }).kind, "event")
+        compare(L.batteryTime(45), "45 min")
+        compare(L.batteryTime(120), "2 h")
+        compare(L.batteryTime(-1), "")
+    }
+
+    function test_idle_glance_after_switching_activity() {
+        const desk = (n, current) => ({ id: "d" + n, number: n, name: "Desktop " + n, current: current })
+        const show = { activityChange: true, events: true, batteryLow: true, time: true }
+        const soon = { title: "Gym", start: new Date(2026, 9, 23, 17, 0), end: new Date(2026, 9, 23, 18, 0), allDay: false }
+        const g = (over) => L.idleGlance(Object.assign({ now: new Date(2026, 9, 23, 16, 35), show: show, battery: 10, charging: false, temperature: NaN,
+                                                         activity: { id: "1", name: "Gaming", icon: "" }, activityChanged: true,
+                                                         desktops: [desk(1, true), desk(2, false)], event: soon }, over))
+        // It comes first: it's what was just done.
+        compare(g({}).kind, "activity")
+        compare(g({}).title, "Gaming")
+        compare(g({}).showDesktops, true)
+        compare(g({ desktops: [desk(1, true)] }).showDesktops, false)
+        compare(g({ activityChanged: false }).kind, "event")
+        // A preview has no overrides.
+        compare(g({ preview: true }).kind, "clock")
+        compare(g({ activity: {} }).kind, "event")
+        compare(g({ show: Object.assign({}, show, { activityChange: false }) }).kind, "event")
+    }
+
+    function test_glance_layout() {
+        compare(L.glanceLayout(""), L.GLANCE_LAYOUT)
+        compare(L.GLANCE_SECTIONS.map(s => s.title), ["Left Glance", "Center Glance", "Right Glance"])
+        // Every glance is in one section, with its switch in Prefs.idle.
+        const all = [].concat(L.GLANCE_LAYOUT.left, L.GLANCE_LAYOUT.center, L.GLANCE_LAYOUT.right)
+        compare(all.slice().sort(), L.GLANCES.map(g => g.key).sort())
+        const moved = L.glanceLayout(JSON.stringify({ left: ["music", "time"], center: ["battery"], right: [] }))
+        // Ones left out of what was saved go back to their usual section.
+        compare(moved.left, ["music", "time", "activity", "desktops"])
+        compare(moved.center, ["battery", "weather", "updates"])
+        compare(moved.right, ["timer", "jobs", "notifications"])
+        // Without the glances, pills in the middle go to the right end, before what's there.
+        const placed = L.placedGlances({ left: ["activity"], center: ["time", "timer"], right: ["music"] }, false)
+        compare(placed, { left: ["activity"], center: ["time"], right: ["timer", "music"] })
+        compare(L.placedGlances(moved, true), moved)
+    }
+
+    function test_shown_glances() {
+        const layout = { left: ["activity", "music"], center: ["time", "weather", "updates", "timer"], right: ["jobs", "battery", "desktops"] }
+        const clock = { kind: "clock", showActivity: true, showTime: true, showWeather: false, showBattery: true, showDesktops: true, updates: 0, aurUpdates: 2 }
+        compare(L.shownGlances(layout, clock, ["timer"], true),
+                { left: ["activity"], center: ["time", "updates", "timer"], right: ["battery", "desktops"] })
+        // An override leaves nothing, the pills included; without the glances there are no overrides.
+        compare(L.shownGlances(layout, { kind: "event" }, ["music", "jobs"], true), { left: [], center: [], right: [] })
+        compare(L.shownGlances(layout, { kind: "activity" }, ["music"], true).left, [])
+        compare(L.shownGlances(layout, { kind: "none" }, ["music"], true).left, ["music"])
+        compare(L.shownGlances(L.placedGlances(layout, false), { kind: "event" }, ["timer"], false), { left: [], center: [], right: ["timer"] })
+        compare([L.isOverride({ kind: "todo" }), L.isOverride({ kind: "clock" }), L.isOverride({ kind: "none" })], [true, false, false])
+        // A preview shows every one that's on, whatever's going on.
+        compare(L.previewGlances(layout, ["activity", "music", "updates", "desktops"]), { left: ["activity", "music"], center: ["updates"], right: ["desktops"] })
+        // Lines between glances, but not beside the shapes of the pills and the ring.
+        compare(L.glanceDivider("time", "weather"), true)
+        compare(L.glanceDivider(undefined, "weather"), false)
+        compare(L.glanceDivider("time", "music"), false)
+        compare(L.glanceDivider("battery", "time"), false)
+        compare(L.glanceDivider("time", "notifications"), false)
+        // New notifications are there whatever the glance.
+        compare(L.shownGlances(layout, { kind: "todo" }, ["notifications"], true).right, [])
+        compare(L.shownGlances({ left: ["notifications"], center: [], right: [] }, { kind: "todo" }, ["notifications"], true).left, ["notifications"])
+    }
+
+    function test_panel_pages() {
+        const layout = L.pageLayout("")
+        compare(layout, L.PAGE_LAYOUT)
+        compare(L.PAGES.map(p => p.key).sort(), [].concat(layout.bar, layout.menu).sort())
+        // The menu's two last used ones are in the bar too, in the menu's order.
+        let tabs = L.panelTabs(layout, ["updates"], ["shelf", "clipboard", "notes"], [])
+        compare(tabs.bar, ["home", "music", "timer", "mixer", "notifications", "todo"])
+        compare(tabs.recent, ["clipboard", "shelf"])
+        compare(tabs.menu, ["clipboard", "notes", "shelf", "links", "color"])
+        // Before any are used, the first ones; off ones and absent ones aren't anywhere.
+        tabs = L.panelTabs(layout, ["updates", "clipboard"], [], ["notifications"])
+        compare(tabs.recent, ["notes", "shelf"])
+        compare(tabs.bar.includes("notifications"), false)
+        // A page used last that has moved to the bar doesn't count.
+        tabs = L.panelTabs({ bar: ["home", "shelf"], menu: ["notes", "links"] }, [], ["shelf", "links"], [])
+        compare(tabs.recent, ["notes", "links"])
+        compare(L.panelTabs({ bar: ["home"], menu: [] }, [], [], []).recent, [])
+        compare(L.usedPage(["a", "b", "c"], "c"), ["c", "a", "b"])
+        compare(L.usedPage([], "a"), ["a"])
+        compare(L.recentPages("", "shelf"), ["shelf"])
+        compare(L.recentPages('["notes","links"]', "shelf"), ["notes", "links"])
+        compare(L.recentPages("{bad", ""), [])
+        compare(L.quickOrder(""), L.QUICK_BUTTONS.map(b => b.key))
+        compare(L.quickOrder('{"buttons":["lock","wifi"]}').slice(0, 3), ["lock", "wifi", "battery"])
+    }
 
     function test_idle_glance_activity_and_desktops() {
         const desk = (n, current) => ({ id: "d" + n, number: n, name: "Desktop " + n, current: current })
@@ -306,9 +433,6 @@ TestCase {
         compare(numbers(20, 20), [12, 13, 14, 15, 16, 17, 18, 19, 20])
         compare(L.pagerWidth([]), 0)
         compare(L.pagerWidth(list(3, 1)), 68)
-        compare(L.workspaceRoom({ kind: "todo" }, 50, list(3, 1)), 0)
-        compare(L.workspaceRoom({ kind: "clock", showTime: true }, 50, list(3, 1)), 0)
-        compare(L.workspaceRoom({ kind: "clock", showDesktops: true }, 50, list(3, 1)), 100)
     }
 
     function test_outputs_in_use() {
@@ -352,13 +476,17 @@ TestCase {
     }
 
     function test_idle_glance_volumes() {
-        const g = (volumes, show) => L.idleGlance({ now: new Date(2026, 9, 23, 16, 35), show: show || { volumes: true }, battery: -1, temperature: NaN, volumes: volumes })
+        const g = (volumes, show, battery, charging, todo) => L.idleGlance({ now: new Date(2026, 9, 23, 16, 35), show: show || { volumes: true }, battery: battery || -1,
+                                                                             charging: !!charging, batteryState: charging ? "Charging" : "Discharging", temperature: NaN,
+                                                                             volumes: volumes, todo: todo || null })
         compare(g([]).kind, "none")
         compare(g([{}]).kind, "none")
-        compare(g([{}, {}]).kind, "clock")
-        compare(g([{}, {}]).showVolumes, true)
-        compare(g([{}, {}], { time: true }).showVolumes, false)
-        compare(L.workspaceRoom(g([{}, {}]), 0, [], 2), 2 * 54 + 8 + 32)
+        // Several at once take the row's place, after low battery and before charging.
+        compare(g([{}, {}]).kind, "volumes")
+        compare(g([{}, {}, {}]).count, 3)
+        compare(g([{}, {}], { time: true }).kind, "clock")
+        compare(g([{}, {}], { volumes: true, batteryLow: true }, 10).kind, "batteryLow")
+        compare(g([{}, {}], { volumes: true, batteryCharging: true, todo: true }, 50, true, { id: "t", text: "Send invoice" }).kind, "volumes")
     }
 
     function test_window_behind() {
@@ -903,19 +1031,16 @@ TestCase {
                 + " That's 1 px more than the text's line, to stay centred in the island's 29 px.")
     }
 
-    function test_clock_room() {
-        compare(L.clockRoom(40, 0, 0), 64)
-        // Room for the row left of the middle, and for the ring right of it.
-        compare(L.clockRoom(40, 19, 12), 2 * (20 - 12 + 8 + 19 + 12))
-        compare(L.clockRoom(40, 19, 40), 2 * (20 + 40 + 8))
-    }
-
     function test_ends_of_the_pill() {
-        // Left end, then a gap, the middle, another and the ring; none for what isn't there.
-        compare(L.endsRoom(60, 40, 16, 14), 12 + 60 + 14 + 40 + 14 + 16 + 12)
-        compare(L.endsRoom(60, 40, 0, 14), 12 + 60 + 14 + 40 + 12)
-        compare(L.endsRoom(60, 0, 16, 14), 12 + 60 + 14 + 16 + 12)
-        compare(L.endsRoom(60.2, 0, 0, 14), 85)
+        // 12 px at each end, then what's there and a gap; the chips are always at the right one.
+        compare(L.idleEnds(60, 30, 0, 14), { left: 12 + 60 + 14, right: 12 + 30 + 14 })
+        compare(L.idleEnds(0, 0, 20, 14), { left: 12, right: 12 + 20 })
+        compare(L.idleEnds(0, 30, 20, 14), { left: 12, right: 12 + 20 + 30 + 14 })
+        const ends = L.idleEnds(60, 30, 0, 14)
+        compare(L.idleRoom(40, ends, 14, true), 86 + 40 + 56)
+        // With nothing in the middle, one gap between the ends is enough.
+        compare(L.idleRoom(0, ends, 14, true), 86 + 56 - 14)
+        compare(L.idleRoom(0, L.idleEnds(60, 0, 0, 14), 14, false), 98)
         compare(L.middleX(300, 40, 80, 40), 130)
         // Moved off the middle by whichever end is longer, only as far as it has to be.
         compare(L.middleX(300, 40, 150, 40), 150)

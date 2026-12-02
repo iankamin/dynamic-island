@@ -9,7 +9,7 @@ Item {
     height: 520
 
     // Fakes are copied when passed between var properties, so call counts live here.
-    property var calls: ({ playPause: 0, next: 0, previous: 0, positionUpdates: 0 })
+    property var calls: ({ playPause: 0, next: 0, previous: 0, positionUpdates: 0, raise: 0 })
 
     function fakePlayer(props) {
         return Object.assign({
@@ -25,7 +25,8 @@ Item {
             PlayPause() { stage.calls.playPause++ },
             Next() { stage.calls.next++ },
             Previous() { stage.calls.previous++ },
-            updatePosition() { stage.calls.positionUpdates++ }
+            updatePosition() { stage.calls.positionUpdates++ },
+            Raise() { stage.calls.raise++ }
         }, props)
     }
 
@@ -81,7 +82,7 @@ Item {
         }
 
         function init() {
-            stage.calls = { playPause: 0, next: 0, previous: 0, positionUpdates: 0 }
+            stage.calls = { playPause: 0, next: 0, previous: 0, positionUpdates: 0, raise: 0 }
             mouseMove(stage, 1090, 510)
         }
 
@@ -322,6 +323,8 @@ Item {
 
         function test_idle_shows_pending_updates() {
             const { island } = make(null)
+            // As wide as what's in it, so that a count makes it wider.
+            island.idleWidth = 60
             island.now = () => new Date(2026, 9, 23, 16, 35)
             island.glances = { events: true, battery: true, time: true, weather: true, updates: true }
             island.updates = 12
@@ -335,7 +338,7 @@ Item {
             compare(findChild(island, "glanceAurIcon").visible, true)
             compare(findChild(island, "glanceAurUpdates").text, "3")
             compare(findChild(island, "glanceUpdates").text, "12")
-            verify(island.size.w > width)
+            tryVerify(() => island.size.w > width)
             island.updates = 0
             island.refreshGlance()
             compare(findChild(island, "glanceUpdates").visible, false)
@@ -381,7 +384,7 @@ Item {
             const picked = []
             island.desktopPicked.connect(id => picked.push(id))
             tryVerify(() => findChild(island, "glancePager").visible)
-            tryCompare(island, "width", island.size.w)
+            settle(island)
             waitForRendering(island)
             mouseClick(findChild(island, "desktopPill2"))
             compare(picked, ["desk3"])
@@ -430,6 +433,9 @@ Item {
             compare(row.visible, false)
             island.busyOutputs = [a, b]
             tryVerify(() => row.visible)
+            // In the time's place: they're one of the overrides.
+            compare(island.glance.kind, "volumes")
+            compare(findChild(island, "glanceTime").visible, false)
             const text = i => findChild(findChild(island, "glanceVolume" + i), "volumeText").text
             compare(text(0), "50%")
             compare(text(1), "100%")
@@ -440,6 +446,7 @@ Item {
             compare(findChild(findChild(island, "glanceVolume1"), "volumeIcon").source, "audio-volume-muted")
             island.glances = ({ time: true, volumes: false })
             compare(row.visible, false)
+            compare(findChild(island, "glanceTime").visible, true)
         }
 
         function test_volume_alert_shows_every_output_in_use() {
@@ -502,9 +509,11 @@ Item {
             compare(findChild(island, "singleLevel").visible, true)
         }
 
-        function test_volumes_fit_with_everything_else() {
+        // Four at most, in the place of everything else but the pills, on the narrowest island too.
+        function test_volumes_fit_in_place_of_everything_else() {
             const { island } = make(null)
             const outs = [1, 2, 3, 4, 5].map(i => createTemporaryObject(outputFake, stage, { index: i, description: "Out " + i, volume: 65536 * 1.5 }))
+            island.idleWidth = 100
             island.weather = { temperature: -12, code: 3 }
             island.updates = 123
             island.battery = 60
@@ -514,16 +523,18 @@ Item {
             island.busyOutputs = outs
             island.refreshGlance()
             compare(island.volumeOutputs.length, 4)
+            compare(island.glance.kind, "volumes")
             const row = findChild(island, "glanceRow")
-            const ring = findChild(island, "batteryRing")
-            tryCompare(island, "width", island.size.w)
-            waitForRendering(island)
-            const left = findChild(island, "glanceWorkspace")
-            compare(left.mapToItem(island, 0, 0).x, 12)
-            verify(row.mapToItem(island, 0, 0).x >= left.mapToItem(island, left.width, 0).x + island.endGap - 1)
-            const end = row.mapToItem(island, row.width, 0).x
-            verify(end <= ring.mapToItem(island, 0, 0).x, end + " <= ring")
-            verify(island.width <= 900, "width " + island.width)
+            for (const name of ["glanceActivity", "glancePager", "glanceTime", "glanceWeather", "batteryRing"])
+                tryCompare(findChild(island, name), "visible", false, 1000, name)
+            for (const [h, line] of [[24, 0], [32, 0], [48, 44]]) {
+                island.barHeight = h
+                island.wantedLine = line
+                settle(island)
+                const start = row.mapToItem(island, 0, 0).x, end = row.mapToItem(island, row.width, 0).x
+                verify(start >= 11 && end <= island.width - 11, start + " to " + end + " of " + island.width + " at " + h)
+                compare(findChild(island, "glanceVolume3").visible, true)
+            }
         }
 
         function test_activity_click_asks_for_the_switcher() {
@@ -533,7 +544,7 @@ Item {
             let asked = 0
             island.activitySwitcherRequested.connect(() => asked++)
             tryVerify(() => findChild(island, "glanceActivity").visible)
-            tryCompare(island, "width", island.size.w)
+            settle(island)
             waitForRendering(island)
             mouseClick(findChild(island, "glanceActivity"))
             compare(asked, 1)
@@ -564,10 +575,10 @@ Item {
             const row = findChild(island, "glanceRow")
             const ring = findChild(island, "batteryRing")
             tryVerify(() => row.visible)
-            tryCompare(island, "width", island.size.w)
+            settle(island)
             waitForRendering(island)
-            const left = findChild(island, "glanceWorkspace")
-            compare(left.visible, true)
+            const left = findChild(island, "glanceLeft")
+            verify(left.width > 0)
             compare(left.mapToItem(island, 0, 0).x, 12)
             const leftEnd = left.mapToItem(island, left.width, 0).x
             const limit = ring.visible ? ring.mapToItem(island, 0, 0).x : island.width - 8
@@ -588,13 +599,13 @@ Item {
             island.battery = 60
             island.kdeActivity = ({ id: "1", name: "Gaming", icon: "" })
             island.desktops = desks(1)
-            const left = findChild(island, "glanceWorkspace"), row = findChild(island, "glanceRow"), ring = findChild(island, "batteryRing")
+            const left = findChild(island, "glanceLeft"), row = findChild(island, "glanceRow"), ring = findChild(island, "batteryRing")
             const at = item => item.mapToItem(island, 0, 0).x
             const middle = () => at(row) + row.width / 2
             const show = glances => {
                 island.glances = Object.assign({ time: true, battery: true }, glances)
                 island.refreshGlance()
-                tryCompare(island, "width", island.size.w)
+                settle(island)
                 waitForRendering(island, 100)
             }
             show({ activity: true, desktops: true })
@@ -612,10 +623,10 @@ Item {
             mouseClick(findChild(island, "desktopPill2"))
             compare(picked.length, 1)
             compare(island.open, false)
-            // Away, the rest is where it was without them.
+            // Away, the time stays in the middle.
             show({})
-            compare(left.visible, false)
-            fuzzyCompare(middle(), island.width / 2 - island.px(10), 1)
+            compare(left.width, 0)
+            fuzzyCompare(middle(), island.width / 2, 1)
 
             // Without the room for that, the time goes as near the middle as it can, and the pill is
             // only as wide as it all needs.
@@ -626,7 +637,7 @@ Item {
             // A notification takes its place beside the battery without covering anything.
             island.newNotifications = 3
             tryCompare(findChild(island, "historyChip"), "visible", true)
-            tryCompare(island, "width", island.size.w)
+            settle(island)
             waitForRendering(island, 100)
             compare(at(left), 12)
             verify(at(row) + row.width <= at(findChild(island, "historyChip")))
@@ -640,16 +651,16 @@ Item {
             island.desktops = desks(1)
             island.glances = ({ time: true, activity: true, desktops: true })
             island.refreshGlance()
-            tryCompare(island, "width", island.size.w)
+            settle(island)
             const idle = island.sizes.idle.w
             island.showAlert({ kind: "volume", value: 40, muted: false }, 600)
-            tryCompare(findChild(island, "glanceWorkspace"), "visible", false)
+            tryCompare(findChild(island, "glanceActivity"), "visible", false)
             compare(island.sizes.idle.w, idle)
             tryCompare(island, "mode", "idle", 3000)
             tryCompare(island, "width", idle)
         }
 
-        // With nothing before the volumes, there's no line before them either.
+        // They're all the row has, with no line before them.
         function test_volumes_alone_in_the_middle_have_no_line() {
             const { island } = make(null)
             const outs = [1, 2].map(i => createTemporaryObject(outputFake, stage, { index: i, description: "Out " + i, volume: 65536 }))
@@ -842,7 +853,7 @@ Item {
             const chip = findChild(island, "historyChip")
             tryCompare(chip, "visible", true)
             // Wait for the pill to grow and the row to settle before clicking it.
-            tryCompare(island, "width", island.size.w)
+            settle(island)
             waitForRendering(island)
             mouseClick(chip)
             compare(island.open, true)
@@ -940,21 +951,121 @@ Item {
             }
         }
 
-        function test_low_battery_fits_the_narrowest_pill() {
+        function test_battery_glances_fit_the_narrowest_pill_data() {
+            return [
+                { tag: "low", show: { batteryLow: true }, battery: 12, plugged: false, state: "Discharging", kind: "batteryLow", detail: "plug in" },
+                { tag: "charging", show: { batteryCharging: true }, battery: 62, plugged: true, state: "Charging", kind: "batteryCharging", detail: "1 h 20 min until full" },
+                { tag: "plugged in", show: { batteryPlugged: true }, battery: 80, plugged: true, state: "Not charging", kind: "batteryPlugged", detail: "not charging" }
+            ]
+        }
+        function test_battery_glances_fit_the_narrowest_pill(data) {
             const { island } = make(null)
             island.idleWidth = 100
+            island.glances = Object.assign({ time: true, battery: true }, data.show)
+            island.battery = data.battery
+            island.charging = data.plugged
+            island.batteryState = data.state
+            island.batteryMinutes = 80
             for (const [h, line] of [[24, 0], [29, 0], [29, 25], [32, 0], [48, 44]]) {
                 island.barHeight = h
                 island.wantedLine = line
-                island.battery = 12
                 island.refreshGlance()
-                tryCompare(island, "width", island.size.w)
+                compare(island.glance.kind, data.kind)
+                settle(island)
                 const title = findChild(island, "glanceTitle")
-                compare(title.text, "12%")
+                compare(title.text, data.battery + "%")
                 compare(title.truncated, false, "at " + h)
+                compare(findChild(island, "glanceDetail").text, data.detail)
                 const row = findChild(island, "glanceRow")
-                verify(row.width < island.width, row.width + " < " + island.width + " at " + h)
+                waitForRendering(island, 100)
+                verify(row.mapToItem(island, 0, 0).x >= 0 && row.mapToItem(island, row.width, 0).x <= island.width,
+                       row.width + " in " + island.width + " at " + h + " with line " + line)
+                // The row takes the ring's place.
+                compare(findChild(island, "batteryRing").visible, false)
             }
+        }
+
+        function test_low_battery_puts_a_mark_in_the_ring() {
+            const { island } = make(null)
+            island.glances = ({ time: true, battery: true })
+            island.battery = 12
+            island.charging = false
+            island.refreshGlance()
+            const ring = findChild(island, "batteryRing"), mark = findChild(island, "batteryWarning")
+            // The time stays: only the ring changes.
+            compare(island.glance.kind, "clock")
+            tryCompare(ring, "visible", true)
+            compare(findChild(island, "glanceTime").visible, true)
+            compare(mark.visible, true)
+            compare(mark.text, "!")
+            settle(island)
+            waitForRendering(island, 100)
+            // Inside the ring, as high as the time's digits.
+            const time = findChild(island, "glanceTime")
+            const at = mark.mapToItem(island, 0, mark.baselineOffset)
+            compare(at.y, time.mapToItem(island, 0, time.baselineOffset).y)
+            const ringAt = ring.mapToItem(island, 0, 0)
+            verify(at.x >= ringAt.x && at.x + mark.width <= ringAt.x + ring.width, at.x + " in ring at " + ringAt.x)
+            island.battery = 15
+            island.refreshGlance()
+            compare(mark.visible, true)
+            island.battery = 16
+            island.refreshGlance()
+            compare(mark.visible, false)
+            island.battery = 12
+            island.charging = true
+            island.refreshGlance()
+            compare(mark.visible, false)
+            // The old warning is one of the overrides.
+            island.charging = false
+            island.glances = ({ time: true, battery: true, batteryLow: true })
+            compare(island.glance.kind, "batteryLow")
+            tryCompare(ring, "visible", false)
+        }
+
+        function test_switching_activity_shows_it_for_a_moment() {
+            const { island } = make(null)
+            island.activityFlashTime = 400
+            island.battery = 60
+            island.glances = ({ time: true, battery: true, activityChange: true })
+            island.desktops = desks(2)
+            // Finding the first one isn't a switch.
+            island.kdeActivity = ({ id: "1", name: "Work", icon: "" })
+            compare(island.glance.kind, "clock")
+            const flash = findChild(island, "flashActivity"), left = findChild(island, "glanceLeft")
+            const row = findChild(island, "glanceRow")
+            compare(flash.visible, false)
+            island.kdeActivity = ({ id: "2", name: "Gaming", icon: "input-gaming" })
+            compare(island.glance.kind, "activity")
+            tryCompare(flash, "visible", true)
+            compare(findChild(island, "flashActivityName").text, "Gaming")
+            compare(findChild(island, "flashActivityIcon").source, "input-gaming")
+            // The desktops on the left, the Activity on the right, and nothing else.
+            compare(findChild(island, "flashPager").visible, true)
+            compare(findChild(island, "flashDesktopPill1").visible, true)
+            compare(findChild(island, "glancePager").visible, false)
+            compare(findChild(island, "glanceTime").visible, false)
+            compare(findChild(island, "batteryRing").visible, false)
+            settle(island)
+            waitForRendering(island, 100)
+            const leftEnd = left.mapToItem(island, left.width, 0).x, flashAt = flash.mapToItem(island, 0, 0).x
+            verify(left.mapToItem(island, 0, 0).x >= 12 && leftEnd < flashAt, leftEnd + " < " + flashAt)
+            verify(flash.mapToItem(island, flash.width, 0).x <= island.width - 12)
+            // A rename isn't a switch either; the moment ends on its own.
+            tryVerify(() => island.glance.kind === "clock", 2000)
+            island.kdeActivity = ({ id: "2", name: "Games", icon: "" })
+            compare(island.glance.kind, "clock")
+            compare(findChild(island, "glanceTime").visible, true)
+            // Off, a switch changes nothing; with one desktop there's no pager.
+            island.glances = ({ time: true, battery: true })
+            island.kdeActivity = ({ id: "1", name: "Work", icon: "" })
+            compare(island.glance.kind, "clock")
+            island.glances = ({ time: true, battery: true, activityChange: true })
+            island.desktops = [desks(1)[0]]
+            island.kdeActivity = ({ id: "2", name: "Games", icon: "" })
+            compare(island.glance.kind, "activity")
+            tryCompare(flash, "visible", true)
+            compare(findChild(island, "flashPager").visible, false)
         }
 
         function test_turn_dots_stay_below_the_title() {
@@ -1000,7 +1111,7 @@ Item {
             island.refreshGlance()
             const ring = findChild(island, "batteryRing")
             tryCompare(ring, "visible", true)
-            tryCompare(island, "width", island.size.w)
+            settle(island)
             waitForRendering(island)
             compare(ring.tip, "82% · Charging · 1 h 20 min until full")
             mouseMove(ring, ring.width / 2, ring.height / 2)
@@ -1046,7 +1157,7 @@ Item {
             island.refreshGlance()
             const ring = findChild(island, "batteryRing")
             tryCompare(ring, "visible", true)
-            tryCompare(island, "width", island.size.w)
+            settle(island)
             const level = findChild(ring, "batteryLevel")
             const arc = level.pathElements[0]
             compare(arc.objectName, "batteryArc")
@@ -1094,6 +1205,104 @@ Item {
             verify(chipX >= rowEnd, chipX + " >= " + rowEnd)
         }
 
+        function test_pills_give_way_to_overrides() {
+            const { island } = makePills({ position: 0, length: 200000000 }, true, 2)
+            island.newNotifications = 1
+            settle(island)
+            for (const name of ["musicPill", "timerPill", "jobsPill", "historyChip"])
+                compare(findChild(island, name).visible, true, name)
+            island.todos = { nextOpen: { id: "t", text: "Send invoice" } }
+            island.refreshGlance()
+            compare(island.glance.kind, "todo")
+            for (const name of ["musicPill", "timerPill", "jobsPill"])
+                tryCompare(findChild(island, name), "visible", false, 1000, name)
+            // New notifications stay.
+            compare(findChild(island, "historyChip").visible, true)
+            settle(island)
+            compare(island.width, island.sizes.idle.w)
+            island.todos = null
+            island.refreshGlance()
+            tryCompare(findChild(island, "musicPill"), "visible", true)
+        }
+
+        function test_preview_shows_every_glance_thats_on() {
+            const { island } = make(null)
+            island.activityPills = true
+            island.idleWidth = 100
+            island.battery = -1
+            island.glances = ({ time: true, weather: true, updates: true, activity: true, desktops: true, battery: true, todo: true })
+            island.todos = { nextOpen: { id: "t", text: "Send invoice" } }
+            island.refreshGlance()
+            compare(island.glance.kind, "todo")
+            settle(island)
+            const width = island.width
+            island.previewGlances = true
+            // No override, and all of them, with or without something to show.
+            compare(island.glance.kind, "clock")
+            settle(island)
+            const shown = ["glanceActivity", "glancePager", "glanceTime", "glanceWeather", "glanceUpdates", "musicPill", "timerPill", "jobsPill", "historyChip", "batteryRing"]
+            for (const name of shown)
+                tryCompare(findChild(island, name), "visible", true, 1000, name)
+            compare(findChild(island, "glanceActivity").text, "Activity")
+            compare(findChild(island, "glanceWeather").text, "–°")
+            compare(findChild(island, "glanceUpdates").text, "0")
+            compare(findChild(island, "timerPillText").text, "0:00")
+            verify(findChild(island, "desktopPill2") !== null)
+            compare(findChild(island, "glanceTodoCheck").visible, false)
+            verify(island.width > width)
+            // Each in its section, none running into the next.
+            const row = ["glanceLeft", "glanceRow", "glanceRight"].map(n => findChild(island, n))
+            compare(row[0].mapToItem(island, 0, 0).x, 12)
+            for (let i = 1; i < row.length; ++i)
+                verify(row[i].mapToItem(island, 0, 0).x >= row[i - 1].mapToItem(island, row[i - 1].width, 0).x + 7, row[i].objectName)
+            // Only those that are on.
+            island.pills = ({ music: false, timer: true, jobs: true })
+            compare(findChild(island, "musicPill").visible, false)
+            island.glances = Object.assign({}, island.glances, { notifications: false, weather: false })
+            compare(findChild(island, "historyChip").visible, false)
+            compare(findChild(island, "glanceWeather").visible, false)
+            // An animation gives way to it too, and it brings the island out.
+            island.idleAnimation = "builtin:aurora"
+            island.idleMode = "animation"
+            compare(findChild(island, "idleArt").visible, false)
+            compare(findChild(island, "glanceTime").visible, true)
+            island.coveredByFullScreen = true
+            compare(island.tucked, false)
+            island.previewGlances = false
+            compare(island.tucked, true)
+            island.coveredByFullScreen = false
+            compare(findChild(island, "glanceTime").visible, false)
+        }
+
+        // Like the other glances, they can go anywhere, or nowhere.
+        function test_history_chip_can_move() {
+            const { island } = make(null)
+            island.battery = 60
+            island.now = () => new Date(2026, 9, 23, 16, 35)
+            island.newNotifications = 2
+            island.glanceLayout = L.glanceLayout(JSON.stringify({ left: ["notifications"], center: ["time"], right: ["battery"] }))
+            island.refreshGlance()
+            const chip = findChild(island, "historyChip")
+            tryCompare(chip, "visible", true)
+            settle(island)
+            compare(chip.mapToItem(island, 0, 0).x, 12)
+            const time = findChild(island, "glanceTime")
+            verify(chip.mapToItem(island, chip.width, 0).x < time.mapToItem(island, 0, 0).x)
+            // It still opens the Notifications tab.
+            mouseClick(chip)
+            compare(island.open, true)
+            compare(island.requestedTab, "notifications")
+            island.open = false
+            tryCompare(island, "mode", "idle")
+            // Over an override glance it stays where it is, as the pills do.
+            island.todos = { nextOpen: { id: "t", text: "Send invoice" } }
+            island.refreshGlance()
+            compare(island.glance.kind, "todo")
+            tryCompare(chip, "visible", true)
+            island.glances = Object.assign({ notifications: false }, island.glances)
+            compare(chip.visible, false)
+        }
+
         function test_history_chip_beside_battery_ring() {
             const { island } = make(null)
             island.battery = 60
@@ -1104,7 +1313,9 @@ Item {
             const chip = findChild(island, "historyChip")
             tryCompare(chip, "visible", true)
             verify(ring.visible)
-            verify(chip.mapToItem(island, chip.width, 0).x <= ring.mapToItem(island, 0, 0).x)
+            settle(island)
+            waitForRendering(island, 100)
+            verify(chip.mapToItem(island, chip.width, 0).x + 5 <= ring.mapToItem(island, 0, 0).x)
         }
 
         function test_timer_only_is_compact() {
@@ -1276,8 +1487,13 @@ Item {
             made.island.refreshGlance()
             return made
         }
+        // Where the pills that show start and end, in the island.
+        function pillSpan(island) {
+            const shown = ["musicPill", "timerPill", "jobsPill"].map(n => findChild(island, n)).filter(p => p.visible)
+            return { start: Math.min(...shown.map(p => p.mapToItem(island, 0, 0).x)), end: Math.max(...shown.map(p => p.mapToItem(island, p.width, 0).x)) }
+        }
         function settle(island) {
-            // The pills are laid out a frame later, and the width follows them.
+            // What the idle island shows is laid out a frame later, and the width follows it.
             waitForRendering(island, 100)
             tryVerify(() => island.width === island.size.w && island.height === island.size.h)
             waitForRendering(island, 100)
@@ -1296,7 +1512,7 @@ Item {
             compare(findChild(island, "timerPillText").text, "4:32")
             compare(findChild(island, "jobsPillText").text, "2 · 57%")
             // In order, without touching each other or anything else.
-            const row = ["glanceWorkspace", "glanceRow", "musicPill", "timerPill", "jobsPill", "historyChip", "batteryRing"].map(name => findChild(island, name))
+            const row = ["glanceLeft", "glanceRow", "musicPill", "timerPill", "jobsPill", "historyChip", "batteryRing"].map(name => findChild(island, name))
             for (let i = 1; i < row.length; ++i) {
                 const end = row[i - 1].mapToItem(island, row[i - 1].width, 0).x, start = row[i].mapToItem(island, 0, 0).x
                 verify(start - end >= 5, row[i - 1].objectName + " ends at " + end + ", " + row[i].objectName + " starts at " + start)
@@ -1312,7 +1528,29 @@ Item {
             compare(findChild(island, "timerPill").visible, false)
             island.player = null
             compare(findChild(island, "musicPill").visible, false)
-            compare(island.activityPillsWidth, 0)
+            compare(island.shownGlances.right, ["notifications", "battery"])
+        }
+
+        function test_each_pill_can_be_left_out() {
+            const { island } = makePills({ position: 0, length: 200000000 }, true, 2)
+            settle(island)
+            island.pills = ({ music: false, timer: true, jobs: true })
+            compare(island.goingOn, ["timer", "jobs"])
+            compare(findChild(island, "musicPill").visible, false)
+            compare(findChild(island, "timerPill").visible, true)
+            compare(island.wantsLevel, false)
+            island.pills = ({ music: true, timer: false, jobs: false })
+            compare(island.goingOn, ["music"])
+            compare(findChild(island, "timerPill").visible, false)
+            compare(findChild(island, "jobsPill").visible, false)
+            compare(island.wantsLevel, true)
+            island.pills = ({ music: false, timer: false, jobs: false })
+            compare(island.shownGlances.right, ["battery"])
+            settle(island)
+            compare(island.width, island.size.w)
+            // Taking the island's place, they're all there whatever the pills say.
+            island.activityPills = false
+            compare(island.goingOn, ["music", "timer", "jobs"])
         }
 
         function test_pointing_at_a_pill_opens_its_peek_data() {
@@ -1440,9 +1678,9 @@ Item {
                 island.idleMode = data.idleMode
             }
             settle(island)
-            const pills = findChild(island, "activityPills")
+            const pills = findChild(island, "musicPill")
             compare(pills.visible, true)
-            const start = pills.mapToItem(island, 0, 0).x, end = pills.mapToItem(island, pills.width, 0).x
+            const { start, end } = pillSpan(island)
             verify(start >= 12 && end <= island.width - 8, start + " to " + end + " of " + island.width)
             if (data.idleMode === "animation") {
                 const art = findChild(island, "idleArt")
@@ -1548,7 +1786,7 @@ Item {
             compare(island.width, data.centered === "both" ? 2 * Math.max(island.idleSides.left, island.idleSides.right)
                                   : data.centered === "middle" ? island.idleSides.left + island.idleSides.right : island.sizes.idle.w)
             // Nothing touches, or is outside of it.
-            const row = ["glanceWorkspace", "glanceRow", "activityPills", "historyChip", "batteryRing"].map(name => findChild(island, name)).filter(i => i.visible && i.width > 0)
+            const row = ["glanceLeft", "glanceRow", "glanceRight"].map(name => findChild(island, name)).filter(i => i.visible && i.width > 0)
             compare(row[0].mapToItem(island, 0, 0).x, 12)
             for (let i = 1; i < row.length; ++i)
                 verify(row[i].mapToItem(island, 0, 0).x - row[i - 1].mapToItem(island, row[i - 1].width, 0).x >= 7, row[i - 1].objectName + " and " + row[i].objectName)
@@ -1659,9 +1897,14 @@ Item {
             }
             settleShift(island)
             verify(Math.abs(middleOnScreen(what)) <= 1, "it's " + middleOnScreen(what) + " from the middle")
-            const pills = findChild(island, "activityPills")
             verify(what.mapToItem(island, 0, 0).x >= 0)
-            verify(what.mapToItem(island, what.width, 0).x <= pills.mapToItem(island, 0, 0).x)
+            // The pills give way to an override; an animation leaves them room.
+            if (data.event) {
+                compare(findChild(island, "musicPill").visible, false)
+                verify(what.mapToItem(island, what.width, 0).x <= island.width - 5)
+            } else {
+                verify(what.mapToItem(island, what.width, 0).x <= pillSpan(island).start)
+            }
             if (data.centered === "both")
                 verify(Math.abs(middleOnScreen(island)) <= 0.5)
         }
@@ -1690,7 +1933,9 @@ Item {
             verify(findChild(island, "glanceTitle").width > 60)
             const start = row.mapToItem(island, 0, 0).x, end = row.mapToItem(island, row.width, 0).x
             verify(start >= 5, "starts at " + start)
-            const limit = data.pills ? findChild(island, "activityPills").mapToItem(island, 0, 0).x : island.width - 5
+            // The pills give way to it.
+            compare(findChild(island, "musicPill").visible, false)
+            const limit = island.width - 5
             verify(end <= limit, "ends at " + end + " of " + limit)
         }
 
@@ -1714,7 +1959,7 @@ Item {
             compare(island.mode, "compact")
             compare(island.activities, ["music", "timer"])
             compare(findChild(island, "musicPill").visible, false)
-            compare(island.activityPillsWidth, 0)
+            compare(island.shownGlances.right.filter(k => L.PILLS.includes(k)), [])
             // And paused music has no turn.
             island.player = Object.assign({}, island.player, { playbackStatus: L.Status.Paused })
             compare(island.activities, ["timer"])
@@ -1804,7 +2049,7 @@ Item {
             const { island } = make(null)
             mouseMove(island, 10, 10)
             mouseClick(island, 10, 10, Qt.RightButton)
-            tryCompare(island, "width", island.size.w)
+            settle(island)
             tryCompare(island, "height", island.size.h)
             const menu = findChild(island, "pillMenu")
             const left = i => i.mapToItem(menu, 0, 0).x
@@ -1938,7 +2183,7 @@ Item {
             island.edgeX = middleOf(island)
             tryCompare(island, "revealed", true)
             tryCompare(island, "height", island.barHeight)
-            tryCompare(island, "width", island.size.w)
+            settle(island)
             mouseMove(island, 20, 10)
             mouseMove(island, 22, 12)
             island.edgeX = -1
@@ -2098,6 +2343,23 @@ Item {
             island.startTour()
             compare(island.open, false)
             compare(island.mode, "tour")
+        }
+
+        // Like the Music tab's Open button, when the player can be brought forward.
+        function test_home_cover_brings_the_player_forward() {
+            const { island } = make({ canRaise: true })
+            island.requestedTab = "home"
+            island.open = true
+            tryCompare(island, "height", island.size.h)
+            const area = findChild(island, "cardCoverArea")
+            compare(area.enabled, true)
+            waitForRendering(island)
+            mouseClick(area)
+            compare(stage.calls.raise, 1)
+            island.player = stage.fakePlayer({ canRaise: false })
+            compare(area.enabled, false)
+            island.player = null
+            compare(area.enabled, false)
         }
 
         function test_keyboard_switches_tabs() {
@@ -2435,7 +2697,7 @@ Item {
             const count = findChild(island, "glanceUpdates")
             tryVerify(() => count.visible)
             // The row lays itself out on the next frame, and the pill grows to fit.
-            tryCompare(island, "width", island.size.w)
+            settle(island)
             waitForRendering(island)
             mouseClick(count)
             compare(island.open, true)
@@ -2814,24 +3076,73 @@ Item {
             compare(island.open, false)
         }
 
-        function test_more_menu_picks_extra_tab() {
-            const { island } = make()
+        function openPanel(island) {
             mouseMove(island, 10, 10)
             mouseClick(island, 10, 10)
             tryCompare(island, "open", true)
             tryCompare(island, "height", island.size.h)
-            compare(findChild(island, "tabLabel-extra").text, "Clipboard")
+            return findChild(island, "homePanel")
+        }
+        // The panel's tab bar, as keys, left to right; "|" for the divider.
+        function tabsOf(panel) {
+            return panel.tabList.map(t => t.divider ? "|" : t.key)
+        }
+
+        function test_more_menu_picks_extra_tab() {
+            const { island } = make()
+            const panel = openPanel(island)
+            // Before any is picked, the menu's first two are in the bar, after a divider.
+            compare(tabsOf(panel), ["home", "music", "timer", "mixer", "todo", "|", "clipboard", "notes", "more"])
             mouseClick(findChild(island, "tab-more"))
             const menu = findChild(island, "moreMenu")
             compare(menu.visible, true)
-            mouseClick(findChild(island, "menu-notes"))
+            mouseClick(findChild(island, "menu-shelf"))
             compare(menu.visible, false)
-            compare(findChild(island, "homePanel").tab, "notes")
-            compare(island.extraTool, "notes")
-            compare(findChild(island, "tabLabel-extra").text, "Notes")
+            compare(panel.tab, "shelf")
+            compare(island.recentPages[0], "shelf")
+            // The two used last, in the menu's order.
+            compare(tabsOf(panel).slice(-3), ["clipboard", "shelf", "more"])
+            mouseClick(findChild(island, "tab-more"))
+            mouseClick(findChild(island, "menu-notes"))
+            compare(panel.tab, "notes")
+            compare(island.recentPages.slice(0, 2), ["notes", "shelf"])
+            compare(tabsOf(panel).slice(-3), ["notes", "shelf", "more"])
+            compare(findChild(island, "tabLabel-notes").text, "Notes")
             compare(island.wantsKeyboard, true)
+            wait(Qt.styleHints.mouseDoubleClickInterval + 50)
             mouseClick(findChild(island, "tab-home"))
+            compare(panel.tab, "home")
             compare(island.wantsKeyboard, false)
+        }
+
+        function test_pages_can_be_off_and_moved() {
+            const { island } = make()
+            island.pageLayout = ({ bar: ["todo", "home", "clipboard"], menu: ["music", "timer", "mixer", "notifications", "notes", "shelf", "links", "color", "updates"] })
+            island.pagesOff = ["timer", "mixer", "updates", "links", "color"]
+            island.recentPages = ["shelf"]
+            const panel = openPanel(island)
+            // It opens on the bar's first page.
+            compare(panel.tab, "todo")
+            compare(tabsOf(panel), ["todo", "home", "clipboard", "|", "music", "shelf", "more"])
+            compare(panel.tabKeys, ["todo", "home", "clipboard", "music", "shelf"])
+            mouseClick(findChild(island, "tab-more"))
+            compare(panel.pageTabs.menu, ["music", "notes", "shelf"])
+            verify(findChild(island, "menu-music") !== null)
+            compare(findChild(island, "menu-timer"), null)
+            mouseClick(findChild(island, "menu-notes"))
+            compare(tabsOf(panel).slice(-3), ["notes", "shelf", "more"])
+            // With nothing in the menu, there's no ⋯ and no divider.
+            island.pageLayout = ({ bar: ["home", "timer"], menu: [] })
+            island.pagesOff = []
+            compare(tabsOf(panel), ["home", "timer"])
+            // A page that's off still opens when something asks for it.
+            island.open = false
+            tryCompare(island, "open", false)
+            island.pagesOff = ["updates"]
+            island.requestedTab = "updates"
+            island.open = true
+            tryVerify(() => findChild(island, "homePanel") !== null)
+            compare(findChild(island, "homePanel").tab, "updates")
         }
 
         function test_volume_alert_then_back() {
@@ -3195,13 +3506,16 @@ Item {
             compare(findChild(island, "deviceBattery").visible, true)
         }
 
+        // With room to spare they fit in; on an island as wide as what's in it, they widen it.
         function test_privacy_dots_widen_pill() {
             const { island } = make(null)
-            tryCompare(island, "width", 180)
+            island.idleWidth = 60
+            settle(island)
+            const width = island.width
             island.micApps = ["Discord"]
             compare(findChild(island, "micDot").visible, true)
             compare(findChild(island, "cameraDot").visible, false)
-            tryVerify(() => island.width > 180)
+            tryVerify(() => island.width > width)
         }
 
         function fakeHistory(save) {

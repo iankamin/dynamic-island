@@ -13,10 +13,12 @@ QtObject {
         behaviour: { activityPills: true, cycleSeconds: 6, swipeHoldSeconds: 15, pausedMinutes: 5, openOnHover: false, coverLookup: true, lyrics: true, pillLyrics: true, lyricSourcesOff: [],
                      closeOnFocusLost: false, plasmaClipboard: true, idleScroll: true, dodgeWindows: false, revealDelay: 300, terminal: "" },
         weather: { city: "", latitude: 0, longitude: 0, fahrenheit: false },
-        quickButtons: { hidden: [] },
-        panel: { time: true, date: true },
+        quickButtons: { hidden: [], order: "" },
+        panel: { time: true, date: true, pages: "", pagesOff: ["updates"] },
         show: { levels: true, notifications: true, privacy: true, devices: true, meetings: true, power: true, jobs: true },
-        idle: { mode: "glances", centered: "island", events: true, battery: true, time: true, weather: true, updates: false, todo: true, activity: true, desktops: true, volumes: true, animateOnHoverOnly: true, lineHeight: 0 },
+        idle: { mode: "glances", centered: "island", events: true, battery: true, time: true, weather: true, updates: false, todo: true, activity: true, desktops: true, volumes: true,
+                layout: "", musicPill: true, timerPill: true, jobsPill: true, notifications: true, activityChange: true, batteryLow: false, deviceLow: true, batteryCharging: false, batteryPlugged: false,
+                animateOnHoverOnly: true, lineHeight: 0 },
         history: { save: true, days: 7, system: true, apps: true, others: true, off: [] },
         fullScreen: { levels: true, jobs: true, privacy: true, devices: true, power: true, allNotifications: false, urgent: [] }
     })
@@ -108,6 +110,8 @@ QtObject {
         location: prefs.location
         category: "quickButtons"
         property var hidden: []
+        // JSON of { buttons: [keys] } in their order (L.quickOrder); "" for the usual one.
+        property string order: prefs.defaults.quickButtons.order
     }
 
     // The animation file is kept on reset, like calendar links: it's the user's own pick.
@@ -117,17 +121,33 @@ QtObject {
         property string mode: prefs.defaults.idle.mode
         // What stays in the middle of the screen, a key from L.CENTERING.
         property string centered: prefs.defaults.idle.centered
-        property bool events: prefs.defaults.idle.events
-        property bool battery: prefs.defaults.idle.battery
+        // JSON of the glances' sections, { left, center, right }, each in order (L.glanceLayout); "" for the usual ones.
+        property string layout: prefs.defaults.idle.layout
+        // Each glance on or off. KDE's current Activity, and a pager for the virtual desktops.
+        property bool activity: prefs.defaults.idle.activity
+        property bool desktops: prefs.defaults.idle.desktops
         property bool time: prefs.defaults.idle.time
         property bool weather: prefs.defaults.idle.weather
         property bool updates: prefs.defaults.idle.updates
-        property bool todo: prefs.defaults.idle.todo
-        // KDE's current Activity, and a pager for the virtual desktops.
-        property bool activity: prefs.defaults.idle.activity
-        property bool desktops: prefs.defaults.idle.desktops
+        // Music, the timer and jobs as small pills (with behaviour.activityPills), each on its own.
+        property bool musicPill: prefs.defaults.idle.musicPill
+        property bool timerPill: prefs.defaults.idle.timerPill
+        property bool jobsPill: prefs.defaults.idle.jobsPill
+        // The count of new notifications, while there are some.
+        property bool notifications: prefs.defaults.idle.notifications
+        // The battery ring, with a "!" in it when the battery is low.
+        property bool battery: prefs.defaults.idle.battery
+        // What takes the whole row's place while it applies; the first one wins. activityChange is
+        // for a moment after switching Activity; batteryLow is at 15% or less, on battery.
+        property bool activityChange: prefs.defaults.idle.activityChange
+        property bool events: prefs.defaults.idle.events
+        property bool batteryLow: prefs.defaults.idle.batteryLow
+        property bool deviceLow: prefs.defaults.idle.deviceLow
         // Each output's volume, while more than one has something playing.
         property bool volumes: prefs.defaults.idle.volumes
+        property bool batteryCharging: prefs.defaults.idle.batteryCharging
+        property bool batteryPlugged: prefs.defaults.idle.batteryPlugged
+        property bool todo: prefs.defaults.idle.todo
         property bool animateOnHoverOnly: prefs.defaults.idle.animateOnHoverOnly
         // The closed pill's line height in px; 0 matches the system font's.
         property int lineHeight: prefs.defaults.idle.lineHeight
@@ -194,7 +214,14 @@ QtObject {
     property Settings panel: Settings {
         location: prefs.location
         category: "panel"
+        // The ⋯ menu's page last picked, from before there were two of them: recentPages starts from it.
         property string extraTool: "clipboard"
+        // JSON of the pages used last, most recent first (L.usedPage); "" until one is.
+        property string recentPages: ""
+        // JSON of { bar: [keys], menu: [keys] } in their order (L.pageLayout); "" for the usual one.
+        property string pages: prefs.defaults.panel.pages
+        // Pages switched off, by key.
+        property var pagesOff: prefs.defaults.panel.pagesOff
         // The clock and date at the top of the open panel.
         property bool time: prefs.defaults.panel.time
         property bool date: prefs.defaults.panel.date

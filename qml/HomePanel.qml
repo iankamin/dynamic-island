@@ -80,6 +80,7 @@ Item {
     // Off in unit tests: the buttons talk to the real system.
     property bool showQuickButtons: true
     property var quickHidden: []
+    property var quickOrder: L.QUICK_BUTTONS.map(b => b.key)
     property bool showTime: true
     property bool showDate: true
     property var sound: null
@@ -122,11 +123,26 @@ Item {
                 noteClosed(row.hostId)
     }
     property string shownTab
-    Component.onCompleted: shownTab = tab
+    Component.onCompleted: {
+        shownTab = tab
+        noteUsed()
+    }
     onTabChanged: {
         if (shownTab === "notifications")
             notificationsLeft()
         shownTab = tab
+        noteUsed()
+    }
+    // However a page of the ⋯ menu was opened, it's one of the last used now.
+    signal pagesUsed(var recent)
+    function noteUsed() {
+        if (!pageTabs.menu.includes(tab))
+            return
+        const next = L.usedPage(recentPages, tab)
+        if (next.join() !== recentPages.join()) {
+            recentPages = next
+            pagesUsed(next)
+        }
     }
     Component.onDestruction: {
         if (tab === "notifications")
@@ -137,28 +153,24 @@ Item {
     signal colorPickRequested()
     signal copyRequested(string text)
     signal linkRequested(string url)
-    // The tool picked from the ⋯ menu; it gets the tab slot after the divider.
-    property string extraTool: "clipboard"
-    readonly property var tools: [
-        { key: "clipboard", label: "Clipboard", icon: "edit-paste-symbolic" },
-        { key: "notes", label: "Notes", icon: "document-edit-symbolic" },
-        { key: "shelf", label: "Shelf", icon: "folder-download-symbolic" },
-        { key: "links", label: "Quick links", icon: "link-symbolic" },
-        { key: "color", label: "Colour picker", icon: "color-picker-symbolic" }
-    ]
-    readonly property var extra: tools.find(t => t.key === extraTool) || tools[0]
+    // Which pages are in the bar and which in the ⋯ menu (L.pageLayout), those switched off, and
+    // the ones used last, most recent first. After a divider, the bar shows the menu's last used ones.
+    property var pageLayout: L.pageLayout("")
+    property var pagesOff: L.PAGES_OFF
+    property var recentPages: []
+    // Notifications are only kept while history is saved.
+    readonly property var pageTabs: L.panelTabs(pageLayout, pagesOff, recentPages, history && history.settings.save ? [] : ["notifications"])
     property bool menuOpen: false
-    readonly property var tabList: [
-        { key: "home", label: "Home", icon: "go-home" },
-        { key: "music", label: "Music", icon: "media-playback-start" },
-        { key: "timer", label: "Timer", icon: "chronometer" },
-        { key: "mixer", label: "Sound Mixer", icon: "view-media-equalizer" },
-        ...(history && history.settings.save ? [{ key: "notifications", label: "Notifications", icon: "notifications" }] : []),
-        { divider: true },
-        { key: "todo", label: "To-Do", icon: "view-list-symbolic" },
-        { key: extra.key, label: extra.label, icon: extra.icon, name: "extra" },
-        { key: "more", label: "More", icon: "overflow-menu" }
-    ]
+    readonly property var tabList: {
+        const list = pageTabs.bar.map(L.pageInfo)
+        if (list.length > 0 && pageTabs.recent.length > 0)
+            list.push({ divider: true })
+        for (const key of pageTabs.recent)
+            list.push(L.pageInfo(key))
+        if (pageTabs.menu.length > 0)
+            list.push({ key: "more", label: "More", icon: "overflow-menu" })
+        return list
+    }
     // The tabs the keyboard steps through, in order (the ⋯ menu isn't one).
     readonly property var tabKeys: tabList.filter(t => !t.divider && t.key !== "more").map(t => t.key)
     readonly property bool wantsKeyboard: tab === "clipboard" || tab === "notes" || tab === "todo"
@@ -204,7 +216,6 @@ Item {
     }
 
     function pickTool(key) {
-        extraTool = key
         tab = key
         menuOpen = false
     }
@@ -359,6 +370,12 @@ Item {
         target: quickSlot.item
         property: "hidden"
         value: panel.quickHidden
+        when: quickSlot.item !== null
+    }
+    Binding {
+        target: quickSlot.item
+        property: "order"
+        value: panel.quickOrder
         when: quickSlot.item !== null
     }
     Connections {
@@ -732,7 +749,7 @@ Item {
             y: 6
             width: parent.width - 12
             Repeater {
-                model: panel.tools
+                model: panel.pageTabs.menu.map(L.pageInfo)
                 delegate: Rectangle {
                     required property var modelData
                     objectName: "menu-" + modelData.key
@@ -748,13 +765,14 @@ Item {
                             width: 24
                             height: 24
                             radius: 7
-                            color: panel.extraTool === modelData.key ? palette.accent : palette.button
+                            // The ones in the bar just now.
+                            color: panel.pageTabs.recent.includes(modelData.key) ? palette.accent : palette.button
                             Kirigami.Icon {
                                 anchors.centerIn: parent
                                 width: 14
                                 height: 14
                                 source: modelData.icon
-                                color: panel.extraTool === modelData.key ? "#ffffff" : palette.windowText
+                                color: panel.pageTabs.recent.includes(modelData.key) ? "#ffffff" : palette.windowText
                                 isMask: true
                             }
                         }

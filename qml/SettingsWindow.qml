@@ -4,7 +4,6 @@ import QtQuick.Layouts
 import QtQuick.Dialogs
 import QtCore
 import org.kde.kirigami as Kirigami
-import Island
 import "logic.js" as L
 
 QQC.ApplicationWindow {
@@ -47,6 +46,7 @@ QQC.ApplicationWindow {
     readonly property var calendarUrls: L.toList(prefs.calendar.icsUrls)
     readonly property var disabledUrls: L.toList(prefs.calendar.disabled)
     readonly property var hiddenButtons: L.toList(prefs.quickButtons.hidden)
+    readonly property var pagesOff: L.toList(prefs.panel.pagesOff)
     readonly property var lyricSourcesOff: L.toList(prefs.behaviour.lyricSourcesOff)
     readonly property var links: L.parseLinks(prefs.tools.links)
     readonly property var knownApps: L.parseKnownApps(prefs.history.known)
@@ -66,6 +66,9 @@ QQC.ApplicationWindow {
     }
 
     property int page: 0
+    // The island shows every glance that's on while this is ticked, until the window closes.
+    property bool glancePreview: false
+    onVisibleChanged: if (!visible) glancePreview = false
 
     // Search: matches the text of every label, switch, check box and button on the pages.
     property string query: ""
@@ -122,7 +125,7 @@ QQC.ApplicationWindow {
             { label: "When idle", icon: "preferences-desktop-screensaver" },
             { label: "Calendar", icon: "view-calendar" },
             { label: "Weather", icon: "weather-few-clouds" },
-            { label: "Quick buttons", icon: "view-grid" },
+            { label: "Pages and buttons", icon: "view-grid" },
             { label: "Quick links", icon: "link" },
             { label: "General", icon: "preferences-system" }
     ]
@@ -380,8 +383,10 @@ QQC.ApplicationWindow {
                         onMoved: v => win.prefs.shape.height = v
                     }
                     SliderRow {
+                        objectName: "idleWidthSlider"
                         Kirigami.FormData.label: "Width when empty:"
-                        from: 100; to: 320; suffix: " px"
+                        // Up to the open panel's width.
+                        from: 100; to: 860; suffix: " px"
                         value: win.prefs.shape.idleWidth
                         onMoved: v => win.prefs.shape.idleWidth = v
                     }
@@ -432,7 +437,7 @@ QQC.ApplicationWindow {
                     }
                     QQC.Label {
                         Layout.maximumWidth: 420
-                        text: "Point at one to see more. When this is off, they take the idle island's place in turn, and music shows its title and lyrics there."
+                        text: "Point at one to see more. Settings → When idle chooses which of them have one. When this is off, they take the idle island's place in turn, and music shows its title and lyrics there."
                         wrapMode: Text.Wrap
                         opacity: 0.7
                         font: Kirigami.Theme.smallFont
@@ -832,67 +837,9 @@ QQC.ApplicationWindow {
                         opacity: 0.7
                         font: Kirigami.Theme.smallFont
                     }
-                    Item { Kirigami.FormData.isSection: true }
-                    // As on the island, from left to right.
-                    QQC.CheckBox {
-                        objectName: "idleActivity"
-                        visible: win.prefs.idle.mode === "glances"
-                        Kirigami.FormData.label: "Glances:"
-                        text: "Current Activity"
-                        checked: win.prefs.idle.activity
-                        onToggled: win.prefs.idle.activity = checked
-                    }
-                    QQC.CheckBox {
-                        objectName: "idleDesktops"
-                        visible: win.prefs.idle.mode === "glances"
-                        text: "Virtual desktops (click one to switch to it)"
-                        checked: win.prefs.idle.desktops
-                        onToggled: win.prefs.idle.desktops = checked
-                    }
-                    QQC.CheckBox {
-                        visible: win.prefs.idle.mode === "glances"
-                        text: "Time"
-                        checked: win.prefs.idle.time
-                        onToggled: win.prefs.idle.time = checked
-                    }
-                    QQC.CheckBox {
-                        visible: win.prefs.idle.mode === "glances"
-                        text: "Weather"
-                        checked: win.prefs.idle.weather
-                        onToggled: win.prefs.idle.weather = checked
-                    }
-                    QQC.CheckBox {
-                        visible: win.prefs.idle.mode === "glances"
-                        text: "Pending system updates"
-                        checked: win.prefs.idle.updates
-                        onToggled: win.prefs.idle.updates = checked
-                    }
-                    QQC.CheckBox {
-                        objectName: "idleVolumes"
-                        visible: win.prefs.idle.mode === "glances"
-                        text: "Volume of each output, when more than one is playing"
-                        checked: win.prefs.idle.volumes
-                        onToggled: win.prefs.idle.volumes = checked
-                    }
-                    QQC.CheckBox {
-                        visible: win.prefs.idle.mode === "glances"
-                        text: "Battery (warns at 15% or less)"
-                        checked: win.prefs.idle.battery
-                        onToggled: win.prefs.idle.battery = checked
-                    }
-                    // These take the whole row's place; the first one wins.
-                    QQC.CheckBox {
-                        visible: win.prefs.idle.mode === "glances"
-                        Kirigami.FormData.label: "Shown instead of them:"
-                        text: "Events starting in 30 minutes or less"
-                        checked: win.prefs.idle.events
-                        onToggled: win.prefs.idle.events = checked
-                    }
-                    QQC.CheckBox {
-                        visible: win.prefs.idle.mode === "glances"
-                        text: "Next task from the To-Do list"
-                        checked: win.prefs.idle.todo
-                        onToggled: win.prefs.idle.todo = checked
+                    Item {
+                        visible: win.prefs.idle.mode === "animation"
+                        Kirigami.FormData.isSection: true
                     }
                     QQC.ComboBox {
                         id: artPicker
@@ -948,6 +895,74 @@ QQC.ApplicationWindow {
                         nameFilters: ["Animations (*.gif *.webp)"]
                         onAccepted: win.prefs.idle.animation = selectedFile.toString()
                         onRejected: artPicker.currentIndex = artPicker.current.startsWith("builtin:") ? artPicker.indexOfValue(artPicker.current) : 4
+                    }
+                    Item { Kirigami.FormData.isSection: true }
+                    // As on the island, from left to right.
+                    ArrangeList {
+                        objectName: "glancesArrange"
+                        Kirigami.FormData.label: "Glances:"
+                        Kirigami.FormData.labelAlignment: Qt.AlignTop
+                        groups: L.GLANCE_SECTIONS
+                        items: L.GLANCES
+                        placement: L.glanceLayout(win.prefs.idle.layout)
+                        checkedKeys: L.GLANCES.filter(g => win.prefs.idle[g.pref]).map(g => g.key)
+                        // The pills only while they're pills; beside an animation, only the pills.
+                        disabledKeys: L.GLANCES.map(g => g.key).filter(k => L.PILLS.includes(k) ? !win.prefs.behaviour.activityPills
+                                                                                                : win.prefs.idle.mode !== "glances")
+                        onArranged: p => win.prefs.idle.layout = JSON.stringify(p)
+                        onToggled: (key, on) => win.prefs.idle[L.GLANCES.find(g => g.key === key).pref] = on
+                    }
+                    QQC.CheckBox {
+                        objectName: "glancePreview"
+                        text: "Preview on the island"
+                        checked: win.glancePreview
+                        onToggled: win.glancePreview = checked
+                    }
+                    QQC.Label {
+                        objectName: "glancesHint"
+                        Layout.maximumWidth: 420
+                        text: "Drag a glance by its handle to move it, in its section or to another one."
+                              + (win.glancePreview ? " The preview shows every glance that's on, as if each had something to show, until this window closes." : "")
+                              + (win.prefs.idle.mode !== "glances" ? " Beside an animation, or on an empty island, only the music, timer and jobs pills show: those in the center go to the right end." : "")
+                              + (!win.prefs.behaviour.activityPills ? " Music, the timer and jobs take the island's place instead, as Settings → Behaviour says." : "")
+                        wrapMode: Text.Wrap
+                        opacity: 0.7
+                        font: Kirigami.Theme.smallFont
+                    }
+                    Item {
+                        visible: win.prefs.idle.mode === "glances"
+                        Kirigami.FormData.isSection: true
+                    }
+                    // These take the whole row's place, in this order: the first one wins.
+                    Repeater {
+                        model: [
+                            { key: "activityChange", label: "When the Activity changes" },
+                            { key: "events", label: "Events starting in 30 minutes or less" },
+                            { key: "batteryLow", label: "Battery at 15% or less, on battery" },
+                            { key: "deviceLow", label: "A Bluetooth device's battery at 15% or less" },
+                            { key: "volumes", label: "Volume of each output, when more than one is playing" },
+                            { key: "batteryCharging", label: "Battery charging" },
+                            { key: "batteryPlugged", label: "Battery plugged in" },
+                            { key: "todo", label: "Next task from the To-Do list" }
+                        ]
+                        delegate: QQC.CheckBox {
+                            required property var modelData
+                            required property int index
+                            objectName: "override-" + modelData.key
+                            visible: win.prefs.idle.mode === "glances"
+                            Kirigami.FormData.label: index === 0 ? "Glance Override Displays:" : ""
+                            text: modelData.label
+                            checked: win.prefs.idle[modelData.key]
+                            onToggled: win.prefs.idle[modelData.key] = checked
+                        }
+                    }
+                    QQC.Label {
+                        visible: win.prefs.idle.mode === "glances"
+                        Layout.maximumWidth: 420
+                        text: "Each takes the place of the glances while it applies. When more than one does, the first in this list is shown."
+                        wrapMode: Text.Wrap
+                        opacity: 0.7
+                        font: Kirigami.Theme.smallFont
                     }
                     Item { Kirigami.FormData.isSection: true }
                     QQC.CheckBox {
@@ -1134,28 +1149,39 @@ QQC.ApplicationWindow {
                 }
             }
             Page {
-                title: "Quick buttons"
+                title: "Pages and buttons"
                 Kirigami.FormLayout {
                     Layout.fillWidth: true
-                    Repeater {
-                        model: [
-                            { key: "battery", label: "Battery" },
-                            { key: "volume", label: "Volume" },
-                            { key: "wifi", label: "Wi-Fi" },
-                            { key: "bluetooth", label: "Bluetooth" },
-                            { key: "dnd", label: "Do not disturb" },
-                            { key: "awake", label: "Keep screen awake" },
-                            { key: "screenshot", label: "Screenshot" },
-                            { key: "lock", label: "Lock screen" }
-                        ]
-                        delegate: QQC.CheckBox {
-                            required property var modelData
-                            required property int index
-                            Kirigami.FormData.label: index === 0 ? "Show:" : ""
-                            text: modelData.label
-                            checked: !win.hiddenButtons.includes(modelData.key)
-                            onToggled: win.prefs.quickButtons.hidden = win.toggled(win.hiddenButtons, modelData.key, !checked)
-                        }
+                    ArrangeList {
+                        objectName: "pagesArrange"
+                        Kirigami.FormData.label: "Panel pages:"
+                        Kirigami.FormData.labelAlignment: Qt.AlignTop
+                        groups: L.PAGE_GROUPS
+                        items: L.PAGES
+                        placement: L.pageLayout(win.prefs.panel.pages)
+                        checkedKeys: L.PAGES.map(p => p.key).filter(k => !win.pagesOff.includes(k))
+                        onArranged: p => win.prefs.panel.pages = JSON.stringify(p)
+                        onToggled: (key, on) => win.prefs.panel.pagesOff = win.toggled(win.pagesOff, key, !on)
+                    }
+                    QQC.Label {
+                        Layout.maximumWidth: 420
+                        text: "Drag a page by its handle to move it. After the bar's own pages come the " + L.RECENT_PAGES
+                              + " from the menu you used last. Notifications are only there while they're saved (Settings → Alerts)."
+                        wrapMode: Text.Wrap
+                        opacity: 0.7
+                        font: Kirigami.Theme.smallFont
+                    }
+                    Item { Kirigami.FormData.isSection: true }
+                    ArrangeList {
+                        objectName: "buttonsArrange"
+                        Kirigami.FormData.label: "Quick buttons:"
+                        Kirigami.FormData.labelAlignment: Qt.AlignTop
+                        groups: [{ key: "buttons", title: "From left to right" }]
+                        items: L.QUICK_BUTTONS
+                        placement: ({ buttons: L.quickOrder(win.prefs.quickButtons.order) })
+                        checkedKeys: L.QUICK_BUTTONS.map(b => b.key).filter(k => !win.hiddenButtons.includes(k))
+                        onArranged: p => win.prefs.quickButtons.order = JSON.stringify(p)
+                        onToggled: (key, on) => win.prefs.quickButtons.hidden = win.toggled(win.hiddenButtons, key, !on)
                     }
                 }
             }

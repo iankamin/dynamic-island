@@ -46,7 +46,7 @@ Item {
     readonly property real blurRadius: notch.r
     // The speakers' level (0..1) for the bars, or -1; wantsLevel says when it's needed.
     property real audioLevel: -1
-    readonly property bool wantsLevel: playing && (activityPills ? mode === "idle" : mode === "compact" && activity === "music")
+    readonly property bool wantsLevel: playing && (activityPills ? mode === "idle" && goingOn.includes("music") : mode === "compact" && activity === "music")
     // The current lyric line takes the title's place on the pill. wantsLyrics says when lyrics
     // are worth asking for; LyricsSource does the asking (and only then).
     property bool pillLyrics: true
@@ -94,12 +94,8 @@ Item {
     property var history: null
     property int newNotifications: 0
     // The amber chip only joins the glances: an animation or an empty pill stays as it is.
-    readonly property bool showHistoryChip: mode === "idle" && idleMode === "glances" && newNotifications > 0
-    readonly property real historyChipWidth: showHistoryChip ? historyChip.width + 8 : 0
-    readonly property real activityPillsWidth: activityPills && goingOn.length > 0 ? activityRow.implicitWidth + 8 : 0
-    // Beside what's at the right end: the battery ring is outside of this.
-    readonly property real chipsWidth: indicatorWidth + historyChipWidth + activityPillsWidth
-    readonly property bool showsBattery: idleMode === "glances" && glance.kind === "clock" && !!glance.showBattery
+    // At the very right end of the idle island, right of its right section: the mic, camera and shelf.
+    readonly property real chipsWidth: indicatorWidth
     signal notificationsLeft()
     // While the island hosts notifications (see HomePanel).
     property var liveNotes: ({})
@@ -114,7 +110,17 @@ Item {
     // What the helper widget can do with jobs, by their id, and a click on one of its buttons.
     property var jobControls: ({})
     signal jobControlled(string id, string action)
-    property string extraTool: "clipboard"
+    // The panel's pages (HomePanel): in the bar or the ⋯ menu, those off, and the ones used last.
+    property var pageLayout: L.pageLayout("")
+    property var pagesOff: L.PAGES_OFF
+    property var recentPages: []
+    // A page of the ⋯ menu was opened: recent is the ones used last now, most recent first.
+    signal pagesUsed(var recent)
+    // The page the panel opens on, unless one is asked for: the first in the bar.
+    readonly property string firstPage: {
+        const tabs = L.panelTabs(pageLayout, pagesOff, recentPages, history && history.settings && history.settings.save ? [] : ["notifications"])
+        return tabs.bar.concat(tabs.recent)[0] || "home"
+    }
     // The clipboard and notes tabs need typing; the rest of the time the island never takes the keyboard.
     readonly property bool wantsKeyboard: open && panelLoader.item !== null && (panelLoader.item.wantsKeyboard || takesKeyboard)
     property bool systemControls: true
@@ -125,9 +131,12 @@ Item {
     // Music, the timer and jobs take over the closed pill in turn. With activityPills, the idle one
     // stays, and each is a small pill at its right end; pointing at one for peekDelay opens its peek.
     property bool activityPills: false
+    // Which of those pills there are; one left out has no pill and no peek.
+    property var pills: ({ music: true, timer: true, jobs: true })
     property int peekDelay: 400
     // A small pill isn't in the way, so paused music keeps its own for as long as it keeps its player.
-    readonly property var goingOn: L.activities(activityPills ? player !== null : playing, timerActive, jobs.count > 0)
+    readonly property var goingOn: activityPills ? L.activities(player !== null && pills.music !== false, timerActive && pills.timer !== false, jobs.count > 0 && pills.jobs !== false)
+                                                 : L.activities(playing, timerActive, jobs.count > 0)
     onGoingOnChanged: if (!goingOn.includes(peeking)) peeking = ""
     // The pill the pointer's on, and the one whose peek is open until the pointer leaves the island.
     property string pointedAt: ""
@@ -158,7 +167,10 @@ Item {
             island.peeking = island.pointedAt
         }
     }
-    readonly property var activities: !activityPills ? goingOn
+    // Settings' preview of the glances: every one that's on, on the idle island, whatever is going on.
+    property bool previewGlances: false
+    readonly property var activities: previewGlances ? []
+                                    : !activityPills ? goingOn
                                     : hovered && goingOn.includes(peeking) ? [peeking] : []
     property int current: 0
     readonly property string activity: activities.length > 0 ? activities[current % activities.length] : ""
@@ -216,7 +228,7 @@ Item {
         PillText {
             id: updateCountText
             objectName: updateCount.name
-            text: updateCount.count || ""
+            text: updateCount.count || (island.previewGlances ? "0" : "")
             color: palette.windowText
             font.weight: Font.DemiBold
             font.features: { "tnum": 1 }
@@ -311,6 +323,7 @@ Item {
     property bool closeOnFocusLost: false
     readonly property bool takesKeyboard: openedByKeyboard || closeOnFocusLost
     property var quickHidden: []
+    property var quickOrder: L.QUICK_BUTTONS.map(b => b.key)
     // Running jobs as JobsModel.summary gives them: { shown, count, percent }.
     property var jobs: ({ shown: [], count: 0, percent: 0 })
     // At most 4 rows when pointed at; past that, 3 rows and a "+N more" row.
@@ -326,14 +339,35 @@ Item {
     property var batteries: []
     // "glances", "animation" or "nothing".
     property string idleMode: "glances"
-    property var glances: ({ events: true, battery: true, time: true, weather: true, updates: false, todo: true })
+    property var glances: ({ events: true, battery: true, time: true, weather: true, updates: false, todo: true, deviceLow: true })
     // KDE's current Activity (ActivityWatcher.activity); `activity` above is what the pill itself is showing.
     property var kdeActivity: ({})
+    // After a switch to another Activity, for this long, the activityChange glance shows it.
+    property int activityFlashTime: 1000
+    property bool activityFlash: false
+    property string lastActivityId: ""
+    onKdeActivityChanged: {
+        const id = kdeActivity && kdeActivity.id ? kdeActivity.id : ""
+        // Not when the watcher first finds it, or finds it again after being off.
+        if (id && lastActivityId && id !== lastActivityId) {
+            activityFlash = true
+            activityFlashTimer.restart()
+        }
+        lastActivityId = id
+    }
+    Timer {
+        id: activityFlashTimer
+        interval: island.activityFlashTime
+        onTriggered: island.activityFlash = false
+    }
     signal activitySwitcherRequested()
     // KWin's virtual desktops (DesktopWatcher.desktops), and a click on one in the pager.
     property var desktops: []
     signal desktopPicked(string id)
     readonly property var pagerDesktops: L.pagerDesktops(desktops)
+    // What the pager shows: in a preview, a few with fewer than two.
+    readonly property var shownDesktops: previewGlances && pagerDesktops.length < 2
+        ? [1, 2, 3].map(n => ({ id: "", number: n, current: n === 1 })) : pagerDesktops
     // The outputs with something playing (SoundSource.busyOutputs), at most four on the pill.
     property var busyOutputs: []
     readonly property var volumeOutputs: busyOutputs.slice(0, 4)
@@ -352,7 +386,6 @@ Item {
     property int aurUpdates: -1
     property var aurPackages: []
     property bool aurHelper: false
-    readonly property int updateCounts: L.updateCounts(glance)
     // Connected Bluetooth devices (BluetoothWatcher.devices).
     property var btDevices: []
     signal upgradeRequested()
@@ -368,8 +401,9 @@ Item {
         glanceTick
         const next = calendar && calendar.upNext ? calendar.upNext(1) : []
         return L.idleGlance({
-            now: now(), show: glances, event: next.length ? next[0] : null,
-            battery: battery, charging: charging,
+            now: now(), show: glances, preview: previewGlances, event: next.length ? next[0] : null,
+            battery: battery, charging: charging, batteryState: batteryState, batteryMinutes: batteryMinutes,
+            activityChanged: activityFlash,
             temperature: weather ? weather.temperature : NaN, updates: updates, aurUpdates: aurUpdates, devices: btDevices,
             todo: todos && todos.nextOpen && todos.nextOpen.id ? todos.nextOpen : null,
             activity: kdeActivity, desktops: pagerDesktops, volumes: volumeOutputs
@@ -541,7 +575,6 @@ Item {
     property string requestedTab: ""
     function addToShelf(urls) {
         shelf = shelf.concat(urls.filter(u => !shelf.includes(u)))
-        extraTool = "shelf"
         requestedTab = "shelf"
         open = true
         if (panelLoader.item)
@@ -559,27 +592,48 @@ Item {
 
     // Between what's at the ends of the idle pill and what's in its middle.
     readonly property int endGap: px(14)
-    // Not whether their row is visible: that's also off while the pill changes to something else,
-    // which would change its width on the way.
-    readonly property bool showsWorkspace: idleMode === "glances" && glance.kind === "clock" && (!!glance.showActivity || !!glance.showDesktops)
-    // Its usual width, without what's at its right end.
-    readonly property real idleBase: idleMode !== "glances" ? idleWidth
+    // The glances' sections as Settings has them (L.glanceLayout), and where each one goes just now.
+    property var glanceLayout: L.glanceLayout("")
+    readonly property bool glancesShown: idleMode === "glances" || previewGlances
+    readonly property var placedGlances: L.placedGlances(glanceLayout, glancesShown)
+    // What's there whatever the glance: the pills while theirs is going on, and new notifications
+    // with the glances.
+    readonly property var liveGlances: (activityPills ? goingOn : []).concat(glancesShown && newNotifications > 0 && glances.notifications !== false ? ["notifications"] : [])
+    // What shows in each section, in order: those, and the rest on the clock glance.
+    // Each one that's on, for a preview.
+    readonly property var enabledGlances: L.GLANCES.map(g => g.key).filter(k => L.PILLS.includes(k) ? activityPills && pills[k] !== false
+                                                                               : k === "notifications" ? glances.notifications !== false : !!glances[k])
+    readonly property var shownGlances: previewGlances ? L.previewGlances(placedGlances, enabledGlances)
+                                                       : L.shownGlances(placedGlances, glance, liveGlances, glancesShown)
+    // An override glance in the middle, which everything but the pills gives way to.
+    readonly property bool showsOverride: glancesShown && !["clock", "none", "activity"].includes(glance.kind)
+    // Just after switching Activity: the desktops at the left, if there's more than one, and the Activity at the right.
+    readonly property bool showsActivityFlash: glancesShown && glance.kind === "activity"
+    // An override glance's usual width, ends included.
+    readonly property real idleBase: !showsOverride ? idleWidth
                     : glance.kind === "event" ? Math.max(idleWidth, px(glance.link ? 290 : 230))
                     : glance.kind === "todo" ? Math.max(idleWidth, px(250))
                     : glance.kind === "deviceLow" ? Math.max(idleWidth, px(230))
                     : glance.kind === "batteryLow" ? Math.max(idleWidth, px(150))
-                    : glance.kind === "clock" && glance.showBattery && glance.showTime && glance.showWeather ? Math.max(idleWidth, px(200)) + updateCounts * px(44)
-                    : glance.kind === "clock" ? idleWidth + updateCounts * px(44)
+                    : glance.kind === "batteryCharging" ? Math.max(idleWidth, px(230))
+                    : glance.kind === "batteryPlugged" ? Math.max(idleWidth, px(180))
+                    // Each output's room, the gaps between them and the ends.
+                    : glance.kind === "volumes" ? Math.max(idleWidth, 24 + glance.count * Math.ceil(L.VOLUME_WIDTH * closedScale)
+                                                                      + (glance.count - 1) * Math.ceil(L.VOLUME_GAP * closedScale))
                     : idleWidth
+    // What's in the middle: an override glance (with the center section's pills after it), the
+    // center section, or the room an animation (or an empty island) usually has.
+    readonly property real middleWidth: !glancesShown ? idleWidth - 24
+                                      : showsOverride ? idleBase - 24 + (centerSection.implicitWidth > 0 ? px(7) + centerSection.implicitWidth : 0)
+                                      : glanceRow.implicitWidth
+    // How far the middle stays from each end. Not whether the rows are visible: that's also off
+    // while the pill changes to something else, which would change its width on the way.
+    readonly property var idleEnds: L.idleEnds(leftRow.implicitWidth, rightRow.implicitWidth, chipsWidth, endGap)
     // What stays in the middle of the screen while it's idle (L.CENTERING): the island, what's in
     // its middle, or both. Without the room for the others on the screen, it's the island.
     property string centered: "island"
     readonly property string centring: centered !== "island" && parent && 2 * (Math.max(idleSides.left, idleSides.right) + earSize) <= parent.width ? centered : "island"
-    // Anything but the clock fills the usual width.
-    readonly property var idleSides: idleMode === "glances" && glance.kind === "clock"
-        ? L.idleSides(idleWidth, glanceRow.implicitWidth, 12 + (showsWorkspace ? workspaceRow.implicitWidth + endGap : 0),
-                      12 + chipsWidth + (showsBattery ? chipHeight + endGap : 0))
-        : L.idleSides(idleBase, idleBase, 0, chipsWidth)
+    readonly property var idleSides: L.idleSides(idleWidth, middleWidth, idleEnds.left, idleEnds.right)
     readonly property real idleShift: centring === "middle" ? (idleSides.right - idleSides.left) / 2 : 0
     // How far right of the middle of the screen its own middle is (Main.qml puts it there). It
     // changes just as the width does, so that only the edges that should move do.
@@ -588,16 +642,16 @@ Item {
     // The middle of the screen, in the island's coordinates. Main.qml works it out from where the
     // island is, as that's rounded to whole pixels: what's kept there would shake as the width changes.
     property real screenMiddle: width / 2 - shift
-    readonly property real artLeft: centring === "both" ? chipsWidth : 0
-    readonly property real artRight: centring === "island" ? activityPillsWidth : chipsWidth
+    // Where the middle starts. In the middle of the screen, or of the island as far as the ends
+    // leave room; an override glance or an animation is in the middle of the room between them.
+    readonly property real idleMiddleX: centring !== "island" ? screenMiddle - middleWidth / 2
+                                      : showsOverride || !glancesShown ? idleEnds.left + (width - idleEnds.left - idleEnds.right - middleWidth) / 2
+                                      : L.middleX(width, middleWidth, idleEnds.left, idleEnds.right)
     readonly property var sizes: ({
         idle: { w: centring === "middle" ? idleSides.left + idleSides.right
                  : centring === "both" ? 2 * Math.max(idleSides.left, idleSides.right)
-                 : Math.max(idleMode === "glances" ? L.workspaceRoom(glance, activityNameWidth, pagerDesktops, volumeOutputs.length, closedScale) : 0,
-                    // Only the clock's row has a width of its own; the other glances' titles follow the pill's.
-                    idleMode === "glances" && glance.kind === "clock" && !showsWorkspace ? L.clockRoom(glanceRow.implicitWidth, glance.showBattery ? chipHeight : 0, px(10)) : 0,
-                    showsWorkspace ? L.endsRoom(workspaceRow.implicitWidth, glanceRow.implicitWidth, glance.showBattery ? chipHeight : 0, endGap) : 0,
-                    idleBase) + chipsWidth, h: barHeight, r: cornerRadius },
+                 : Math.max(idleWidth, L.idleRoom(middleWidth, idleEnds, endGap, leftRow.implicitWidth > 0 && rightRow.implicitWidth > 0)),
+                h: barHeight, r: cornerRadius },
         compact: { w: compactPillWidth + indicatorWidth, h: barHeight, r: cornerRadius },
         // Music is wider for its previous / play-pause / next buttons.
         peek: { w: Math.max(2 * peekReach, activity === "jobs" ? (Object.keys(jobControls).length > 0 ? 420 : 360) : activity === "music" ? 390 : 330),
@@ -611,7 +665,8 @@ Item {
     property bool coveredByFullScreen: false
     property real sliverWidth: 120
     readonly property bool closedMode: mode === "idle" || mode === "compact" || mode === "peek"
-    readonly property bool tucked: (coveredByFullScreen || displaced || (dodging && !revealed && !lingering)) && closedMode
+    // A preview brings it out.
+    readonly property bool tucked: (coveredByFullScreen || displaced || (dodging && !revealed && !lingering)) && closedMode && !previewGlances
     // A closing alert can be gone before the mode changes; the size is worked out again when it does.
     readonly property var size: mode === "alert" ? (alert !== null ? L.alertSize(alert.kind, barHeight, cornerRadius, alert) : sizes.idle)
                               : tucked ? { w: sliverWidth, h: 0, r: 6 }
@@ -836,126 +891,51 @@ Item {
         }
     }
 
+    // The idle island: three sections of glances (L.GLANCES), each in the order Settings has
+    // them, with an override glance or an animation in the middle instead. A section makes its
+    // glances again only when that order changes, not as they come and go: a pill made again
+    // would lose the pointer resting on it, and pointing at it would start over.
     Slide {
-        shown: island.mode === "idle" && island.idleMode !== "nothing"
+        shown: island.mode === "idle"
 
-        // At the left end, as far from it as the battery ring is from the right one.
+        // The left section, from the left end. Just after switching Activity, the desktops come after it.
         Row {
-            id: workspaceRow
-            objectName: "glanceWorkspace"
+            id: leftRow
+            objectName: "glanceLeft"
             height: island.chipHeight
-            visible: island.showsWorkspace
             anchors.left: parent.left
             anchors.leftMargin: 12
             anchors.verticalCenter: parent.verticalCenter
             spacing: island.px(7)
-
-            // KDE's current Activity.
-            Kirigami.Icon {
-                roundToIconSize: false
-                objectName: "glanceActivityIcon"
-                visible: !!island.glance.showActivity
-                anchors.verticalCenter: parent.verticalCenter
-                width: island.chipHeight
-                height: island.chipHeight
-                // Not a mask: people pick full-colour icons for their Activities too.
-                source: island.kdeActivity.icon || "activities"
-                fallback: "activities"
-                color: palette.windowText
-            }
-            PillText {
-                objectName: "glanceActivity"
-                visible: !!island.glance.showActivity
-                width: island.activityNameWidth
-                text: island.kdeActivity.name || ""
-                textFormat: Text.PlainText
-                color: palette.windowText
-                font.weight: Font.DemiBold
-                elide: Text.ElideRight
-                // Opens KDE's Activity switcher; covers the icon before the name too.
-                MouseArea {
-                    objectName: "glanceActivityArea"
-                    anchors.fill: parent
-                    anchors.margins: -8
-                    anchors.leftMargin: -island.px(27)
-                    anchors.rightMargin: -5
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: island.activitySwitcherRequested()
-                }
-            }
-            Rectangle {
-                visible: !!island.glance.showActivity && !!island.glance.showDesktops
-                anchors.verticalCenter: parent.verticalCenter
-                width: 1
-                height: island.chipHeight
-                color: palette.dark
-            }
-
-            // A pager like Plasma's: a grey pill per virtual desktop, the current one in the
-            // accent colour. Click one to switch to it.
             Row {
-                objectName: "glancePager"
-                visible: !!island.glance.showDesktops
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: L.PAGER_GAP
+                id: leftSection
+                height: island.chipHeight
+                spacing: island.px(7)
                 Repeater {
-                    // Counted, not the list itself: a switch then recolours the pills instead of making them again.
-                    model: island.pagerDesktops.length
-                    delegate: Rectangle {
-                        id: desktopPill
-                        required property int index
-                        readonly property var desktop: island.pagerDesktops[index] || ({ id: "", number: 0, current: false })
-                        readonly property bool current: !!desktop.current
-                        objectName: "desktopPill" + index
-                        width: L.pagerPillWidth(desktop.number, island.closedScale)
-                        height: island.chipHeight
-                        radius: height / 2
-                        color: current ? palette.accent
-                             : Qt.rgba(palette.windowText.r, palette.windowText.g, palette.windowText.b, desktopArea.containsMouse ? 0.42 : 0.28)
-                        Behavior on color { ColorAnimation { duration: 150 } }
-                        PillText {
-                            objectName: "desktopNumber"
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: desktopPill.desktop.number
-                            // White on the accent like the Join button, unless the accent is too pale for it.
-                            color: !desktopPill.current ? palette.windowText
-                                 : L.contrastRatio("#ffffff", palette.accent) >= 3 ? "#ffffff" : "#111113"
-                            font.weight: Font.DemiBold
-                            font.features: { "tnum": 1 }
-                        }
-                        MouseArea {
-                            id: desktopArea
-                            anchors.fill: parent
-                            // Half the gap either side, so there's no dead space between pills.
-                            anchors.leftMargin: -L.PAGER_GAP / 2
-                            anchors.rightMargin: -L.PAGER_GAP / 2
-                            anchors.topMargin: -8
-                            anchors.bottomMargin: -8
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: island.desktopPicked(desktopPill.desktop.id)
-                        }
-                    }
+                    model: island.placedGlances.left
+                    delegate: GlanceSlot {}
                 }
+            }
+            Pager {
+                objectName: "flashPager"
+                names: "flashDesktopPill"
+                visible: island.showsActivityFlash && !!island.glance.showDesktops
             }
         }
 
+        // The middle: an override glance, or the center section. Kept in the middle of the screen,
+        // or of the island, or as near as the two ends leave room for.
         Row {
             id: glanceRow
             objectName: "glanceRow"
             height: island.chipHeight
-            visible: island.idleMode === "glances" && island.glance.kind !== "none"
+            visible: island.glancesShown
             anchors.verticalCenter: parent.verticalCenter
-            // Kept in the middle of the screen, or of the island. There,
-            // beside the Activity and desktops it's in the very middle, or as near as the two ends leave room for.
-            x: island.centring !== "island" ? island.screenMiddle - width / 2
-                : island.showsWorkspace
-                ? L.middleX(parent.width, width, 12 + workspaceRow.width + island.endGap,
-                            12 + island.chipsWidth + (batteryRing.visible ? batteryRing.width + island.endGap : 0))
-                : (parent.width - width - island.chipsWidth) / 2 - (batteryRing.visible ? island.px(10) : 0)
+            x: island.idleMiddleX + (island.middleWidth - width) / 2
             spacing: island.px(7)
-            readonly property string kind: island.glance.kind
-            readonly property color tint: kind === "event" ? palette.accent : kind === "batteryLow" || kind === "deviceLow" ? "#ff6b6b" : palette.windowText
+            readonly property string kind: island.showsOverride ? island.glance.kind : ""
+            readonly property color tint: kind === "event" ? palette.accent : kind === "batteryLow" || kind === "deviceLow" ? "#ff6b6b"
+                                        : kind === "batteryCharging" ? "#4ade80" : palette.windowText
 
             // The next task: tick the circle to mark it done.
             Rectangle {
@@ -986,21 +966,19 @@ Item {
             }
             Kirigami.Icon {
                 roundToIconSize: false
-                visible: parent.kind !== "clock" && parent.kind !== "todo"
+                objectName: "glanceIcon"
+                visible: parent.kind !== "" && parent.kind !== "todo" && parent.kind !== "volumes"
                 anchors.verticalCenter: parent.verticalCenter
                 width: island.chipHeight
                 height: island.chipHeight
-                source: parent.kind === "event" ? "view-calendar"
-                      : parent.kind === "deviceLow" ? island.glance.icon
-                      : "battery-010"
+                source: parent.kind === "event" ? "view-calendar" : island.glance.icon || "battery-010"
                 color: parent.tint
                 isMask: true
             }
             PillText {
                 objectName: "glanceTitle"
-                visible: parent.kind !== "clock"
-                width: Math.min(implicitWidth, (island.centring !== "island" ? island.idleBase : island.width - island.historyChipWidth - island.activityPillsWidth) - island.px(110)
-                                - (glanceJoin.wanted ? glanceJoin.width + parent.spacing : 0))
+                visible: parent.kind !== "" && parent.kind !== "volumes"
+                width: Math.min(implicitWidth, island.idleBase - island.px(110) - (glanceJoin.wanted ? glanceJoin.width + parent.spacing : 0))
                 text: island.glance.title || ""
                 color: parent.kind === "batteryLow" || parent.kind === "deviceLow" ? "#ff8a8a" : palette.windowText
                 font.weight: Font.DemiBold
@@ -1009,11 +987,10 @@ Item {
             }
             PillText {
                 objectName: "glanceDetail"
-                visible: parent.kind !== "clock"
+                visible: parent.kind !== "" && parent.kind !== "volumes"
                 text: island.glance.detail || ""
                 color: palette.placeholderText
             }
-
             Rectangle {
                 id: glanceJoin
                 objectName: "glanceJoin"
@@ -1039,99 +1016,10 @@ Item {
                     onClicked: island.linkRequested(island.glance.link)
                 }
             }
-
-            PillText {
-                objectName: "glanceTime"
-                visible: parent.kind === "clock" && island.glance.showTime
-                text: island.glance.time || ""
-                color: palette.windowText
-                font.weight: Font.DemiBold
-                font.features: { "tnum": 1 }
-            }
-            Rectangle {
-                visible: parent.kind === "clock" && island.glance.showTime && island.glance.showWeather
-                anchors.verticalCenter: parent.verticalCenter
-                width: 1
-                height: island.chipHeight
-                color: palette.dark
-            }
-            Kirigami.Icon {
-                roundToIconSize: false
-                visible: parent.kind === "clock" && island.glance.showWeather
-                anchors.verticalCenter: parent.verticalCenter
-                width: island.chipHeight
-                height: island.chipHeight
-                source: W.describe(island.weather ? island.weather.code : -1).icon
-                color: palette.windowText
-                isMask: true
-            }
-            PillText {
-                objectName: "glanceWeather"
-                visible: parent.kind === "clock" && island.glance.showWeather
-                text: island.weather ? island.weather.temperature + "°" : ""
-                color: palette.windowText
-                font.weight: Font.DemiBold
-                font.features: { "tnum": 1 }
-            }
-            Rectangle {
-                visible: parent.kind === "clock" && island.updateCounts > 0 && (island.glance.showTime || island.glance.showWeather)
-                anchors.verticalCenter: parent.verticalCenter
-                width: 1
-                height: island.chipHeight
-                color: palette.dark
-            }
-            Kirigami.Icon {
-                roundToIconSize: false
-                visible: parent.kind === "clock" && island.glance.updates > 0
-                anchors.verticalCenter: parent.verticalCenter
-                width: island.chipHeight
-                height: island.chipHeight
-                source: "update-none"
-                fallback: "view-refresh"
-                color: palette.windowText
-                isMask: true
-            }
-            UpdateCount {
-                name: "glanceUpdates"
-                visible: parent.kind === "clock" && island.glance.updates > 0
-                count: island.glance.updates || 0
-            }
-            // AUR updates: a "!" in a circle, then how many.
-            Rectangle {
-                objectName: "glanceAurIcon"
-                visible: parent.kind === "clock" && island.glance.aurUpdates > 0
-                anchors.verticalCenter: parent.verticalCenter
-                width: island.fit(14)
-                height: width
-                radius: width / 2
-                color: "transparent"
-                border.width: Math.max(1, Math.round(width / 12))
-                border.color: palette.windowText
-                PillText {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: "!"
-                    color: palette.windowText
-                    font.weight: Font.Bold
-                }
-            }
-            UpdateCount {
-                name: "glanceAurUpdates"
-                visible: parent.kind === "clock" && island.glance.aurUpdates > 0
-                count: island.glance.aurUpdates || 0
-            }
-
-            // The volume of each output with something playing, when there's more than one.
-            Rectangle {
-                visible: parent.kind === "clock" && island.glance.showVolumes
-                         && (island.glance.showTime || island.glance.showWeather || island.updateCounts > 0)
-                anchors.verticalCenter: parent.verticalCenter
-                width: 1
-                height: island.chipHeight
-                color: palette.dark
-            }
+            // The volume of each output with something playing, while there's more than one.
             Row {
                 objectName: "glanceVolumes"
-                visible: parent.kind === "clock" && island.glance.showVolumes
+                visible: parent.kind === "volumes"
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: Math.ceil(L.VOLUME_GAP * island.closedScale)
                 Repeater {
@@ -1172,123 +1060,88 @@ Item {
                     }
                 }
             }
-        }
-
-        // Battery level as a ring at the right end, in the accent colour; inverted while charging, until 100%.
-        Shape {
-            id: batteryRing
-            objectName: "batteryRing"
-            visible: island.showsBattery
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.right: parent.right
-            anchors.rightMargin: 12 + island.indicatorWidth
-            width: island.chipHeight
-            height: island.chipHeight
-            preferredRendererType: Shape.CurveRenderer
-            readonly property real mid: width / 2
-            readonly property real ringRadius: width * 5.5 / 14
-            readonly property string tip: L.batteryTooltip(island.battery, island.batteryState, island.batteryMinutes, island.batteries)
-            // island.charging only means plugged in; a battery held at a charge limit isn't charging.
-            readonly property bool filling: island.charging && island.batteryState === "Charging" && island.battery < 100
-            readonly property color accent: island.palette.accent
-            // Point at the ring for the battery's details.
-            HoverHandler {
-                id: batteryHover
-                margin: 6
-            }
-            readonly property bool tipShown: batteryHover.hovered
-            QQC.ToolTip.visible: tipShown
-            QQC.ToolTip.text: tip
-            QQC.ToolTip.delay: 300
-            ShapePath {
-                fillColor: "transparent"
-                strokeColor: palette.dark
-                strokeWidth: batteryRing.width * 2.2 / 14
-                PathAngleArc { centerX: batteryRing.mid; centerY: batteryRing.mid; radiusX: batteryRing.ringRadius; radiusY: batteryRing.ringRadius; startAngle: 0; sweepAngle: 360 }
-            }
-            ShapePath {
-                objectName: "batteryLevel"
-                fillColor: "transparent"
-                strokeColor: batteryRing.filling ? Qt.rgba(1 - batteryRing.accent.r, 1 - batteryRing.accent.g, 1 - batteryRing.accent.b, 1)
-                                                 : batteryRing.accent
-                strokeWidth: batteryRing.width * 2.2 / 14
-                capStyle: ShapePath.RoundCap
-                // Counterclockwise from the top, so it drains clockwise: at 75% the gap is from 12 to 3 o'clock.
-                PathAngleArc {
-                    objectName: "batteryArc"
-                    centerX: batteryRing.mid; centerY: batteryRing.mid; radiusX: batteryRing.ringRadius; radiusY: batteryRing.ringRadius
-                    startAngle: -90
-                    sweepAngle: -360 * Math.max(0, Math.min(100, island.battery)) / 100
-                    Behavior on sweepAngle { NumberAnimation { duration: 400; easing.type: Easing.OutCubic } }
+            Row {
+                id: centerSection
+                objectName: "glanceCenter"
+                height: island.chipHeight
+                spacing: island.px(7)
+                Repeater {
+                    model: island.placedGlances.center
+                    delegate: GlanceSlot {}
                 }
             }
         }
 
-        // Same shape as the jobs chip, in amber, so new notifications never read as a download or the battery.
-        Rectangle {
-            id: historyChip
-            objectName: "historyChip"
-            visible: island.showHistoryChip
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.right: batteryRing.visible ? batteryRing.left : parent.right
-            anchors.rightMargin: batteryRing.visible ? 8 : 12 + island.indicatorWidth
-            width: historyRow.implicitWidth + 12
+        // The right section, from the right end, left of the chips. Just after switching
+        // Activity, the new one comes before it.
+        Row {
+            id: rightRow
+            objectName: "glanceRight"
             height: island.chipHeight
-            radius: height / 2
-            color: historyArea.containsMouse ? "#4a3815" : "#33270f"
-            // Opens the Notifications tab.
-            MouseArea {
-                id: historyArea
-                objectName: "historyChipArea"
-                anchors.fill: parent
-                anchors.margins: -5
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: {
-                    island.requestedTab = "notifications"
-                    island.open = true
+            anchors.right: parent.right
+            anchors.rightMargin: 12 + island.chipsWidth
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: island.px(7)
+            Row {
+                objectName: "flashActivity"
+                visible: island.showsActivityFlash
+                height: island.chipHeight
+                spacing: island.px(7)
+                Kirigami.Icon {
+                    roundToIconSize: false
+                    objectName: "flashActivityIcon"
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: island.chipHeight
+                    height: island.chipHeight
+                    source: island.kdeActivity.icon || "activities"
+                    fallback: "activities"
+                    color: palette.windowText
+                }
+                PillText {
+                    objectName: "flashActivityName"
+                    width: island.activityNameWidth
+                    text: island.glance.title || ""
+                    textFormat: Text.PlainText
+                    color: palette.windowText
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                    MouseArea {
+                        anchors.fill: parent
+                        anchors.margins: -8
+                        anchors.leftMargin: -island.px(27)
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: island.activitySwitcherRequested()
+                    }
                 }
             }
             Row {
-                id: historyRow
+                id: rightSection
                 height: island.chipHeight
-                anchors.centerIn: parent
-                spacing: 4
-                Kirigami.Icon {
-                    roundToIconSize: false
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: island.fit(11)
-                    height: island.fit(11)
-                    source: "notifications"
-                    color: "#ffb340"
-                    isMask: true
-                }
-                PillText {
-                    objectName: "historyChipText"
-                    text: island.newNotifications
-                    color: "#ffb340"
-                    font.weight: Font.DemiBold
-                    font.features: { "tnum": 1 }
+                spacing: island.px(7)
+                Repeater {
+                    model: island.placedGlances.right
+                    delegate: GlanceSlot {}
                 }
             }
         }
 
+        // In the middle, between what's at the two ends.
         IdleArt {
             objectName: "idleArt"
-            visible: island.idleMode === "animation" && island.idleAnimation.startsWith("builtin:")
-            anchors.fill: parent
-            anchors.leftMargin: 10 + island.artLeft
-            anchors.rightMargin: 10 + island.artRight
+            visible: island.idleMode === "animation" && !island.previewGlances && island.idleAnimation.startsWith("builtin:")
+            x: island.idleMiddleX - 2
+            width: island.middleWidth + 4
+            height: parent.height
             name: visible ? island.idleAnimation.slice(8) : ""
             playing: visible && !island.userIdle && (!island.animateOnHoverOnly || island.hovered)
         }
 
         AnimatedImage {
             objectName: "idleAnimation"
-            visible: island.idleMode === "animation" && !island.idleAnimation.startsWith("builtin:")
-            anchors.centerIn: parent
-            anchors.horizontalCenterOffset: (island.artLeft - island.artRight) / 2
-            width: island.width - 24 - island.artLeft - island.artRight
+            visible: island.idleMode === "animation" && !island.previewGlances && !island.idleAnimation.startsWith("builtin:")
+            x: island.idleMiddleX
+            anchors.verticalCenter: parent.verticalCenter
+            width: island.middleWidth
             height: island.height - 8
             fillMode: Image.PreserveAspectFit
             source: visible ? island.idleAnimation : ""
@@ -1296,7 +1149,329 @@ Item {
             playing: visible && !island.userIdle && (!island.animateOnHoverOnly || island.hovered)
             asynchronous: true
         }
+
+        // Each glance, for the section Settings puts it in to make (GlanceSlot).
+        Item {
+
+            Component {
+                id: activityGlance
+                Glance {
+                    key: "activity"
+                    // KDE's current Activity.
+                    Kirigami.Icon {
+                        roundToIconSize: false
+                        objectName: "glanceActivityIcon"
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: island.chipHeight
+                        height: island.chipHeight
+                        // Not a mask: people pick full-colour icons for their Activities too.
+                        source: island.kdeActivity.icon || "activities"
+                        fallback: "activities"
+                        color: palette.windowText
+                    }
+                    PillText {
+                        objectName: "glanceActivity"
+                        width: island.activityNameWidth
+                        text: island.kdeActivity.name || (island.previewGlances ? "Activity" : "")
+                        textFormat: Text.PlainText
+                        color: palette.windowText
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                        // Opens KDE's Activity switcher; covers the icon before the name too.
+                        MouseArea {
+                            objectName: "glanceActivityArea"
+                            anchors.fill: parent
+                            anchors.margins: -8
+                            anchors.leftMargin: -island.px(27)
+                            anchors.rightMargin: -5
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: island.activitySwitcherRequested()
+                        }
+                    }
+                }
+            }
+            // A pager like Plasma's: a grey pill per virtual desktop, the current one in the
+            // accent colour. Click one to switch to it.
+            Component {
+                id: desktopsGlance
+                Glance {
+                    key: "desktops"
+                    Pager {
+                        objectName: "glancePager"
+                    }
+                }
+            }
+            Component {
+                id: timeGlance
+                Glance {
+                    key: "time"
+                    PillText {
+                        objectName: "glanceTime"
+                        text: island.glance.time || ""
+                        color: palette.windowText
+                        font.weight: Font.DemiBold
+                        font.features: { "tnum": 1 }
+                    }
+                }
+            }
+            Component {
+                id: weatherGlance
+                Glance {
+                    key: "weather"
+                    Kirigami.Icon {
+                        roundToIconSize: false
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: island.chipHeight
+                        height: island.chipHeight
+                        source: W.describe(island.weather ? island.weather.code : -1).icon
+                        color: palette.windowText
+                        isMask: true
+                    }
+                    PillText {
+                        objectName: "glanceWeather"
+                        text: island.weather ? island.weather.temperature + "°" : island.previewGlances ? "–°" : ""
+                        color: palette.windowText
+                        font.weight: Font.DemiBold
+                        font.features: { "tnum": 1 }
+                    }
+                }
+            }
+            Component {
+                id: updatesGlance
+                Glance {
+                    key: "updates"
+                    Kirigami.Icon {
+                        roundToIconSize: false
+                        visible: island.glance.updates > 0 || island.previewGlances
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: island.chipHeight
+                        height: island.chipHeight
+                        source: "update-none"
+                        fallback: "view-refresh"
+                        color: palette.windowText
+                        isMask: true
+                    }
+                    UpdateCount {
+                        name: "glanceUpdates"
+                        visible: island.glance.updates > 0 || island.previewGlances
+                        count: island.glance.updates || 0
+                    }
+                    // AUR updates: a "!" in a circle, then how many.
+                    Rectangle {
+                        objectName: "glanceAurIcon"
+                        visible: island.glance.aurUpdates > 0
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: island.fit(14)
+                        height: width
+                        radius: width / 2
+                        color: "transparent"
+                        border.width: Math.max(1, Math.round(width / 12))
+                        border.color: palette.windowText
+                        PillText {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: "!"
+                            color: palette.windowText
+                            font.weight: Font.Bold
+                        }
+                    }
+                    UpdateCount {
+                        name: "glanceAurUpdates"
+                        visible: island.glance.aurUpdates > 0
+                        count: island.glance.aurUpdates || 0
+                    }
+                }
+            }
+            // Music, the timer and jobs while they're going on: point at one for more.
+            Component {
+                id: musicGlance
+                Glance {
+                    key: "music"
+                    ActivityPill {
+                        name: "music"
+                        Bars {
+                            objectName: "pillBars"
+                            anchors.verticalCenter: parent.verticalCenter
+                            height: island.chipHeight - 6
+                            grow: height / 14
+                            running: island.playing && island.mode === "idle"
+                            level: island.audioLevel
+                            color: island.coverTinted ? island.coverTint : palette.brightText
+                        }
+                    }
+                }
+            }
+            Component {
+                id: timerGlance
+                Glance {
+                    key: "timer"
+                    ActivityPill {
+                        name: "timer"
+                        Kirigami.Icon {
+                            roundToIconSize: false
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: island.fit(12)
+                            height: island.fit(12)
+                            source: "chronometer"
+                            color: island.timerTint
+                            isMask: true
+                        }
+                        PillText {
+                            objectName: "timerPillText"
+                            text: island.timerText || (island.previewGlances ? "0:00" : "")
+                            color: island.timerTint
+                            font.weight: Font.DemiBold
+                            font.features: { "tnum": 1 }
+                        }
+                    }
+                }
+            }
+            Component {
+                id: jobsGlance
+                Glance {
+                    key: "jobs"
+                    ActivityPill {
+                        name: "jobs"
+                        // Text in the accent can be too dark to read on this, so only the tile has it.
+                        tint: Qt.rgba(palette.accent.r, palette.accent.g, palette.accent.b, 0.5)
+                        Kirigami.Icon {
+                            roundToIconSize: false
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: island.fit(10)
+                            height: island.fit(10)
+                            source: "download-symbolic"
+                            color: palette.windowText
+                            isMask: true
+                        }
+                        PillText {
+                            objectName: "jobsPillText"
+                            text: (island.jobs.count > 1 ? island.jobs.count + " · " : "") + island.jobs.percent + "%"
+                            color: palette.windowText
+                            font.weight: Font.DemiBold
+                            font.features: { "tnum": 1 }
+                        }
+                    }
+                }
+            }
+
+            // New notifications: the same shape as the jobs pill, in amber, so they never read as a
+            // download or the battery. Click it for the Notifications tab.
+            Component {
+                id: notificationsGlance
+                Glance {
+                    key: "notifications"
+                    Rectangle {
+                        id: historyChip
+                        objectName: "historyChip"
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: historyRow.implicitWidth + 12
+                        height: island.chipHeight
+                        radius: height / 2
+                        color: historyArea.containsMouse ? "#4a3815" : "#33270f"
+                        // Opens the Notifications tab.
+                        MouseArea {
+                            id: historyArea
+                            objectName: "historyChipArea"
+                            anchors.fill: parent
+                            anchors.margins: -5
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                island.requestedTab = "notifications"
+                                island.open = true
+                            }
+                        }
+                        Row {
+                            id: historyRow
+                            height: island.chipHeight
+                            anchors.centerIn: parent
+                            spacing: 4
+                            Kirigami.Icon {
+                                roundToIconSize: false
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: island.fit(11)
+                                height: island.fit(11)
+                                source: "notifications"
+                                color: "#ffb340"
+                                isMask: true
+                            }
+                            PillText {
+                                objectName: "historyChipText"
+                                text: island.newNotifications
+                                color: "#ffb340"
+                                font.weight: Font.DemiBold
+                                font.features: { "tnum": 1 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Battery level as a ring, in the accent colour; inverted while charging, until 100%.
+            Component {
+                id: batteryGlance
+                Glance {
+                    key: "battery"
+                    Shape {
+                        id: batteryRing
+                        objectName: "batteryRing"
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: island.chipHeight
+                        height: island.chipHeight
+                        preferredRendererType: Shape.CurveRenderer
+                        readonly property real mid: width / 2
+                        readonly property real ringRadius: width * 5.5 / 14
+                        readonly property string tip: L.batteryTooltip(island.battery, island.batteryState, island.batteryMinutes, island.batteries)
+                        // island.charging only means plugged in; a battery held at a charge limit isn't charging.
+                        readonly property bool filling: island.charging && island.batteryState === "Charging" && island.battery < 100
+                        readonly property color accent: island.palette.accent
+                        // Low, on battery: a "!" in the ring. The row giving way to a warning is an override glance.
+                        PillText {
+                            objectName: "batteryWarning"
+                            visible: !!island.glance.lowBattery
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: "!"
+                            color: "#ff6b6b"
+                            font.weight: Font.Bold
+                        }
+                        // Point at the ring for the battery's details.
+                        HoverHandler {
+                            id: batteryHover
+                            margin: 6
+                        }
+                        readonly property bool tipShown: batteryHover.hovered
+                        QQC.ToolTip.visible: tipShown
+                        QQC.ToolTip.text: tip
+                        QQC.ToolTip.delay: 300
+                        ShapePath {
+                            fillColor: "transparent"
+                            strokeColor: palette.dark
+                            strokeWidth: batteryRing.width * 2.2 / 14
+                            PathAngleArc { centerX: batteryRing.mid; centerY: batteryRing.mid; radiusX: batteryRing.ringRadius; radiusY: batteryRing.ringRadius; startAngle: 0; sweepAngle: 360 }
+                        }
+                        ShapePath {
+                            objectName: "batteryLevel"
+                            fillColor: "transparent"
+                            strokeColor: batteryRing.filling ? Qt.rgba(1 - batteryRing.accent.r, 1 - batteryRing.accent.g, 1 - batteryRing.accent.b, 1)
+                                                             : batteryRing.accent
+                            strokeWidth: batteryRing.width * 2.2 / 14
+                            capStyle: ShapePath.RoundCap
+                            // Counterclockwise from the top, so it drains clockwise: at 75% the gap is from 12 to 3 o'clock.
+                            PathAngleArc {
+                                objectName: "batteryArc"
+                                centerX: batteryRing.mid; centerY: batteryRing.mid; radiusX: batteryRing.ringRadius; radiusY: batteryRing.ringRadius
+                                startAngle: -90
+                                sweepAngle: -360 * Math.max(0, Math.min(100, island.battery)) / 100
+                                Behavior on sweepAngle { NumberAnimation { duration: 400; easing.type: Easing.OutCubic } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
+    readonly property var glanceComponents: ({ activity: activityGlance, desktops: desktopsGlance, time: timeGlance, weather: weatherGlance,
+                                               updates: updatesGlance, music: musicGlance, timer: timerGlance,
+                                               jobs: jobsGlance, notifications: notificationsGlance, battery: batteryGlance })
 
     readonly property bool showMusic: activity === "music" && (mode === "compact" || mode === "peek")
     readonly property bool showTimer: activity === "timer" && (mode === "compact" || mode === "peek")
@@ -1358,6 +1533,88 @@ Item {
     }
 
 
+    // Where a section makes one of its glances; it only takes room while the glance shows.
+    component GlanceSlot: Loader {
+        required property string modelData
+        visible: item !== null && item.at >= 0
+        sourceComponent: island.glanceComponents[modelData] || null
+    }
+
+    // One glance (L.GLANCES). It shows while it has something to (shownGlances), with a thin line
+    // before it when the glance to its left needs one (L.glanceDivider).
+    component Glance: Row {
+        id: glanceBox
+        property string key
+        default property alias content: glanceBody.data
+        readonly property var shownHere: island.shownGlances.left.includes(key) ? island.shownGlances.left
+                                       : island.shownGlances.center.includes(key) ? island.shownGlances.center : island.shownGlances.right
+        readonly property int at: shownHere.indexOf(key)
+        objectName: "glance-" + key
+        visible: at >= 0
+        height: island.chipHeight
+        spacing: island.px(7)
+        Rectangle {
+            visible: glanceBox.at > 0 && L.glanceDivider(glanceBox.shownHere[glanceBox.at - 1], glanceBox.key)
+            anchors.verticalCenter: parent.verticalCenter
+            width: 1
+            height: island.chipHeight
+            color: palette.dark
+        }
+        Row {
+            id: glanceBody
+            height: island.chipHeight
+            spacing: island.px(7)
+        }
+    }
+
+    // A pager like Plasma's: a grey pill per virtual desktop, the current one in the accent
+    // colour. Click one to switch to it. names starts each pill's objectName.
+    component Pager: Row {
+        id: pager
+        property string names: "desktopPill"
+        anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+        spacing: L.PAGER_GAP
+        Repeater {
+            // Counted, not the list itself: a switch then recolours the pills instead of making them again.
+            model: island.shownDesktops.length
+            delegate: Rectangle {
+                id: desktopPill
+                required property int index
+                readonly property var desktop: island.shownDesktops[index] || ({ id: "", number: 0, current: false })
+                readonly property bool current: !!desktop.current
+                objectName: pager.names + index
+                width: L.pagerPillWidth(desktop.number, island.closedScale)
+                height: island.chipHeight
+                radius: height / 2
+                color: current ? palette.accent
+                     : Qt.rgba(palette.windowText.r, palette.windowText.g, palette.windowText.b, desktopArea.containsMouse ? 0.42 : 0.28)
+                Behavior on color { ColorAnimation { duration: 150 } }
+                PillText {
+                    objectName: "desktopNumber"
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: desktopPill.desktop.number
+                    // White on the accent like the Join button, unless the accent is too pale for it.
+                    color: !desktopPill.current ? palette.windowText
+                         : L.contrastRatio("#ffffff", palette.accent) >= 3 ? "#ffffff" : "#111113"
+                    font.weight: Font.DemiBold
+                    font.features: { "tnum": 1 }
+                }
+                MouseArea {
+                    id: desktopArea
+                    anchors.fill: parent
+                    // Half the gap either side, so there's no dead space between pills.
+                    anchors.leftMargin: -L.PAGER_GAP / 2
+                    anchors.rightMargin: -L.PAGER_GAP / 2
+                    anchors.topMargin: -8
+                    anchors.bottomMargin: -8
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: if (desktopPill.desktop.id) island.desktopPicked(desktopPill.desktop.id)
+                }
+            }
+        }
+    }
+
     // As tall as the island, so that it's easy to point at. Clicks go to the island.
     component ActivityPill: Item {
         id: activityPill
@@ -1365,7 +1622,7 @@ Item {
         property color tint: Qt.rgba(palette.windowText.r, palette.windowText.g, palette.windowText.b, 0.14)
         default property alias content: pillContent.data
         objectName: name + "Pill"
-        visible: island.activityPills && island.goingOn.includes(name)
+        anchors.verticalCenter: parent ? parent.verticalCenter : undefined
         width: pillContent.implicitWidth + 12
         height: island.barHeight
         HoverHandler {
@@ -1389,74 +1646,6 @@ Item {
         }
     }
 
-    // What's going on, left of the notifications and the battery ring. They're always the same
-    // three: a list of them would be made again each time the jobs change, every second, and
-    // pointing at one would start over.
-    Slide {
-        shown: island.mode === "idle"
-
-        Row {
-            id: activityRow
-            objectName: "activityPills"
-            anchors.right: parent.right
-            anchors.rightMargin: 12 + island.chipsWidth - island.activityPillsWidth + (island.showsBattery ? island.chipHeight + 8 : 0)
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: 6
-
-            ActivityPill {
-                name: "music"
-                Bars {
-                    objectName: "pillBars"
-                    anchors.verticalCenter: parent.verticalCenter
-                    height: island.chipHeight - 6
-                    grow: height / 14
-                    running: island.playing && island.mode === "idle"
-                    level: island.audioLevel
-                    color: island.coverTinted ? island.coverTint : palette.brightText
-                }
-            }
-            ActivityPill {
-                name: "timer"
-                Kirigami.Icon {
-                    roundToIconSize: false
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: island.fit(12)
-                    height: island.fit(12)
-                    source: "chronometer"
-                    color: island.timerTint
-                    isMask: true
-                }
-                PillText {
-                    objectName: "timerPillText"
-                    text: island.timerText
-                    color: island.timerTint
-                    font.weight: Font.DemiBold
-                    font.features: { "tnum": 1 }
-                }
-            }
-            ActivityPill {
-                name: "jobs"
-                // Text in the accent can be too dark to read on this, so only the tile has it.
-                tint: Qt.rgba(palette.accent.r, palette.accent.g, palette.accent.b, 0.5)
-                Kirigami.Icon {
-                    roundToIconSize: false
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: island.fit(10)
-                    height: island.fit(10)
-                    source: "download-symbolic"
-                    color: palette.windowText
-                    isMask: true
-                }
-                PillText {
-                    objectName: "jobsPillText"
-                    text: (island.jobs.count > 1 ? island.jobs.count + " · " : "") + island.jobs.percent + "%"
-                    color: palette.windowText
-                    font.weight: Font.DemiBold
-                    font.features: { "tnum": 1 }
-                }
-            }
-        }
-    }
 
     Slide {
         shown: island.showMusic
@@ -2001,7 +2190,7 @@ Item {
         anchors.margins: 18
         anchors.topMargin: 14
         sourceComponent: HomePanel {
-            tab: island.requestedTab || "home"
+            tab: island.requestedTab || island.firstPage
             songClock: island.songClock
             onCloseRequested: island.open = false
             showJoin: island.glances.meetings !== false
@@ -2057,8 +2246,13 @@ Item {
                 island.open = false
                 island.notificationClicked(entry, origin)
             }
-            extraTool: island.extraTool
-            onExtraToolChanged: island.extraTool = extraTool
+            pageLayout: island.pageLayout
+            pagesOff: island.pagesOff
+            recentPages: island.recentPages
+            onPagesUsed: recent => {
+                island.recentPages = recent
+                island.pagesUsed(recent)
+            }
             player: island.player
             playerChoices: island.playerChoices
             onPlayerPicked: p => island.playerPicked(p)
@@ -2071,6 +2265,7 @@ Item {
             calendar: island.calendar
             showQuickButtons: island.systemControls
             quickHidden: island.quickHidden
+            quickOrder: island.quickOrder
             showTime: island.panelTime
             showDate: island.panelDate
             sound: island.sound
