@@ -283,6 +283,9 @@ function batteryIcon(percent, charging, profile) {
 }
 
 // The line under Settings → General's update button; the arguments are IslandUpdater's properties.
+// The island's repository, linked from Settings → General.
+var REPO_URL = "https://github.com/iankamin/dynamic-island"
+
 var NO_TERMINAL = "No terminal was found."
 var INSTALL_TERMINAL = "Install one, such as Konsole or Alacritty."
 
@@ -476,18 +479,46 @@ function toList(value) {
 }
 
 // What the idle pill shows. The overrides the user chose take the whole row, in Settings' order:
-// a switch of Activity, an event starting within 30 minutes, low battery on the laptop or a
-// Bluetooth device, each output's volume while more than one is playing, charging, plugged in, the
-// next task. Otherwise it's the clock: the glances the user chose, plus the pending update count
-// when there is one.
+// a switch of Activity or virtual desktop, an event starting within 30 minutes, low battery on the
+// laptop or a Bluetooth device, each output's volume while more than one is playing, charging,
+// plugged in, the next task. Otherwise it's the clock: the glances the user chose, plus the pending
+// update count when there is one.
 function idleGlance(o) {
     // A preview of the glances has no overrides.
-    const show = o.preview ? Object.assign({}, o.show, { activityChange: false, events: false, batteryLow: false, deviceLow: false,
+    const show = o.preview ? Object.assign({}, o.show, { activityChange: false, desktopChange: false, events: false, batteryLow: false, deviceLow: false,
                                                          volumes: false, batteryCharging: false, batteryPlugged: false, todo: false })
                            : o.show
     // Just after switching Activity, for a moment: the desktops on the left and the Activity on the right.
     if (show.activityChange && o.activityChanged && o.activity && o.activity.name)
         return { kind: "activity", title: o.activity.name, showDesktops: !!o.desktops && o.desktops.length > 1 }
+    // Just after switching virtual desktop, when that's on: with the pager among the glances, the
+    // glances themselves, in place of any other override, so it can be seen; without it, the
+    // desktops alone, in the middle.
+    const desktopSwitch = !!show.desktopChange && !!o.desktopChanged && !!o.desktops && o.desktops.length > 1
+    if (desktopSwitch && !show.desktops)
+        return { kind: "desktopSwitch" }
+    const override = desktopSwitch ? null : overrideGlance(show, o)
+    if (override)
+        return override
+    const showTime = !!show.time
+    const showWeather = !!show.weather && !isNaN(o.temperature)
+    const showBattery = !!show.battery && o.battery >= 0
+    const showActivity = !!show.activity && !!o.activity && !!o.activity.name
+    // Like Plasma's pager, a single desktop shows nothing.
+    const showDesktops = !!show.desktops && !!o.desktops && o.desktops.length > 1
+    if (!showTime && !showWeather && !showBattery && !showActivity && !showDesktops)
+        return { kind: "none" }
+    const time = clockText(o.now)
+    const updates = show.updates && o.updates > 0 ? o.updates : 0
+    const aurUpdates = show.updates && o.aurUpdates > 0 ? o.aurUpdates : 0
+    // A low battery only puts a "!" in the ring; the battery glances above can take the row instead.
+    return { kind: "clock", time: time, showTime: showTime, showWeather: showWeather, showBattery: showBattery,
+             lowBattery: showBattery && isBatteryLow(o.battery, o.charging), updates: updates, aurUpdates: aurUpdates,
+             showActivity: showActivity, showDesktops: showDesktops }
+}
+
+// The override the user chose that applies now, in Settings' order after the switches, or null.
+function overrideGlance(show, o) {
     const ev = o.event
     if (show.events && ev && !ev.allDay) {
         const start = new Date(ev.start)
@@ -512,21 +543,7 @@ function idleGlance(o) {
         return { kind: "batteryPlugged", title: o.battery + "%", detail: pluggedText(o.battery, o.batteryState), icon: batteryIcon(o.battery, true) }
     if (show.todo !== false && o.todo && o.todo.text)
         return { kind: "todo", id: o.todo.id, title: o.todo.text, detail: "" }
-    const showTime = !!show.time
-    const showWeather = !!show.weather && !isNaN(o.temperature)
-    const showBattery = !!show.battery && o.battery >= 0
-    const showActivity = !!show.activity && !!o.activity && !!o.activity.name
-    // Like Plasma's pager, a single desktop shows nothing.
-    const showDesktops = !!show.desktops && !!o.desktops && o.desktops.length > 1
-    if (!showTime && !showWeather && !showBattery && !showActivity && !showDesktops)
-        return { kind: "none" }
-    const time = String(o.now.getHours()).padStart(2, "0") + ":" + String(o.now.getMinutes()).padStart(2, "0")
-    const updates = show.updates && o.updates > 0 ? o.updates : 0
-    const aurUpdates = show.updates && o.aurUpdates > 0 ? o.aurUpdates : 0
-    // A low battery only puts a "!" in the ring; the battery glances above can take the row instead.
-    return { kind: "clock", time: time, showTime: showTime, showWeather: showWeather, showBattery: showBattery,
-             lowBattery: showBattery && isBatteryLow(o.battery, o.charging), updates: updates, aurUpdates: aurUpdates,
-             showActivity: showActivity, showDesktops: showDesktops }
+    return null
 }
 
 // The idle pill's pager: at most this many desktops, with this gap between their pills.
@@ -912,6 +929,17 @@ function ownOutput(app, outputs, defaultOutput) {
 }
 
 // Whether any window (rects) covers part of the pill. Touching edges don't count.
+// The time as the island shows it: 09:41.
+function clockText(date) {
+    return String(date.getHours()).padStart(2, "0") + ":" + String(date.getMinutes()).padStart(2, "0")
+}
+
+// Whether a point is in a rect, or within margin of it.
+function pointIn(p, r, margin) {
+    const m = margin || 0
+    return p.x >= r.x - m && p.x < r.x + r.width + m && p.y >= r.y - m && p.y < r.y + r.height + m
+}
+
 function windowBehind(windows, pill) {
     return Array.from(windows || []).some(w => w.x < pill.x + pill.width && w.x + w.width > pill.x
                                             && w.y < pill.y + pill.height && w.y + w.height > pill.y)

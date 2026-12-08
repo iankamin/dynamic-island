@@ -78,14 +78,17 @@ private Q_SLOTS:
         DodgeWatcher w;
         QSignalSpy windows(&w, &DodgeWatcher::windowsChanged);
         QSignalSpy edge(&w, &DodgeWatcher::edgeXChanged);
+        QSignalSpy pointer(&w, &DodgeWatcher::pointerChanged);
         QSignalSpy switched(&w, &DodgeWatcher::desktopSwitched);
         w.reportSwitch();
         QCOMPARE(switched.count(), 0);
         w.reportWindows(QStringLiteral("[[0, 0, 10, 10]]"));
         w.reportEdge(40);
-        QCOMPARE(windows.count() + edge.count(), 0);
+        w.reportPointer(40, 12);
+        QCOMPARE(windows.count() + edge.count() + pointer.count(), 0);
         QVERIFY(w.windows().isEmpty());
         QCOMPARE(w.edgeX(), -1);
+        QCOMPARE(w.pointer(), QPointF(-1, -1));
     }
 
     void testNotificationDescribe()
@@ -402,6 +405,21 @@ private Q_SLOTS:
         QVERIFY(InputRegion::blurRegion({}).isEmpty());
     }
 
+    void aShapeCanBeSeenWithoutTakingClicks()
+    {
+        auto mini = QVariantMap{{QStringLiteral("rect"), QRectF(400, 0, 70, 24)}, {QStringLiteral("radius"), 12}, {QStringLiteral("input"), false}};
+        const QVariantMap card{{QStringLiteral("rect"), QRectF(100, 60, 300, 80)}, {QStringLiteral("radius"), 10}};
+        // Blurred behind, but clicks there go through.
+        QVERIFY(InputRegion::blurRegion({mini}).contains(QPoint(435, 12)));
+        QVERIFY(!InputRegion::maskRegion({mini, card}).contains(QPoint(435, 12)));
+        QVERIFY(InputRegion::maskRegion({mini, card}).contains(QPoint(200, 100)));
+        // Alone it still leaves a pixel, at its corner, or the whole window would take clicks.
+        QCOMPARE(InputRegion::maskRegion({mini}), QRegion(400, 0, 1, 1));
+        // Faded, nothing behind it is blurred either.
+        mini.insert(QStringLiteral("blur"), false);
+        QVERIFY(InputRegion::blurRegion({mini, card}) == InputRegion::blurRegion({card}));
+    }
+
     void connectedBluetoothDevices()
     {
         BluezObjects objects;
@@ -443,6 +461,31 @@ private Q_SLOTS:
         QVERIFY(!r.contains(QPoint(208, 38)));
         QVERIFY(r.boundingRect().width() <= 201);
         QVERIFY(InputRegion::roundedRegion(QRectF(0, 0, 0, 0), 10).isEmpty());
+    }
+
+    void blurFollowsTheNotchOutline()
+    {
+        // The notch: square at the top, curving out past its sides there, and round at the bottom.
+        const QRectF rect(100, 0, 200, 40);
+        const QRegion notch = InputRegion::outlineRegion(rect, 12, 8, 0);
+        QVERIFY(notch.contains(QPoint(200, 20)));
+        QVERIFY(notch.contains(QPoint(101, 1)) && notch.contains(QPoint(298, 1)));
+        // In the curves out, but not past them.
+        QVERIFY(notch.contains(QPoint(98, 1)) && notch.contains(QPoint(301, 1)));
+        QVERIFY(!notch.contains(QPoint(93, 6)) && !notch.contains(QPoint(306, 6)));
+        QVERIFY(!notch.contains(QPoint(101, 38)) && !notch.contains(QPoint(298, 38)));
+        // A rounded rect would have cut the top corners away.
+        QVERIFY(!InputRegion::roundedRegion(rect, 12).contains(QPoint(101, 1)));
+        // The pill: round at the top too.
+        const QRegion pill = InputRegion::outlineRegion(rect, 12, 0, 12);
+        QVERIFY(pill.contains(QPoint(200, 20)));
+        QVERIFY(!pill.contains(QPoint(101, 1)) && !pill.contains(QPoint(98, 1)) && !pill.contains(QPoint(101, 38)));
+        QVERIFY(InputRegion::outlineRegion(QRectF(100, 0, 200, 0), 12, 8, 0).isEmpty());
+        // A shape with an ear or topR is an outline; a notification card is a rounded rect.
+        const QVariantMap island{{QStringLiteral("rect"), rect}, {QStringLiteral("radius"), 12}, {QStringLiteral("ear"), 8}, {QStringLiteral("topR"), 0}};
+        QCOMPARE(InputRegion::shapeRegion(island), notch);
+        QCOMPARE(InputRegion::shapeRegion({{QStringLiteral("rect"), rect}, {QStringLiteral("radius"), 12}}), InputRegion::roundedRegion(rect, 12));
+        QVERIFY(InputRegion::blurRegion({island}).contains(QPoint(98, 1)));
     }
 
     void fullScreenWatcherWithoutServiceLoadsNothing()

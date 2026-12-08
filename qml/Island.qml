@@ -258,8 +258,14 @@ Item {
     // screen edge the pointer is or -1, are in the parent's coordinates (DodgeWatcher). Waiting at
     // the edge above the hidden pill brings it out; it hides again once the pointer has left.
     property bool dodge: false
+    // Over a full-screen app, the edge above it brings it out too (Settings → General → Hiding).
+    property bool fullScreenEdge: false
+    // While a window hides it, it shrinks to the ultra-compact layout (mini) instead of folding away.
+    property bool miniWhenHidden: false
     property var windowsBehind: []
     property real edgeX: -1
+    // Where the pointer is near the top, in the parent's coordinates (DodgeWatcher), or (-1, -1).
+    property point pointer: Qt.point(-1, -1)
     property int revealDelay: 300
     property bool revealed: false
     // Notifications take the closed pill's place while they're up. What else it shows, such as the
@@ -276,16 +282,89 @@ Item {
     }
     // A full-screen app hides it in its own way, without the edge.
     readonly property bool dodging: dodge && !coveredByFullScreen && L.windowBehind(windowsBehind, restingRect)
+    // What waiting at the edge brings it out from: "window" (one behind it), "fullScreen" (an app,
+    // when that's on) or "" when the edge does nothing. Each time it changes, it starts hidden again.
+    readonly property string hiddenBy: coveredByFullScreen ? (fullScreenEdge ? "fullScreen" : "") : dodging ? "window" : ""
+    onHiddenByChanged: revealed = false
     readonly property bool pointerAtEdge: edgeX >= restingRect.x && edgeX <= restingRect.x + restingRect.width
-    // Main.qml draws the glow: it's outside the hidden pill.
-    readonly property bool edgeGlow: dodging && tucked && pointerAtEdge
+    // Main.qml draws the glow: it's outside the hidden pill. From the ultra-compact layout, the
+    // island grows out when the wait is over.
+    readonly property bool edgeGlow: hiddenBy !== "" && away && pointerAtEdge
+    // A window is behind it, and it's keeping out of the way.
+    readonly property bool hiddenByWindow: dodging && !revealed && !lingering && !showingSwitch
+    // The ultra-compact layout: just the time, and the mic and camera dots while they're in use, as
+    // small as that allows, in place of folding away behind a window. It takes no clicks (inputRect),
+    // so they go to the window behind it. Never over a full-screen app, nor while notifications
+    // take the top of the screen.
+    readonly property bool mini: miniWhenHidden && hiddenByWindow && !displaced && closedMode && !previewGlances
+    // Folded away, or in the ultra-compact layout.
+    readonly property bool away: tucked || mini
+    // As the ultra-compact layout, it fades while the pointer is over it, so what's behind it can be
+    // seen and clicked. Not at the edge, which brings the island out instead, nor while the pointer
+    // only passes over it on the way there.
+    readonly property bool miniPointedAt: mini && !pointerAtEdge && L.pointIn(pointer, Qt.rect(x, y, width, height), 6)
+    property bool miniFaded: false
+    onMiniPointedAtChanged: if (!miniPointedAt) miniFaded = false
+    Timer {
+        interval: 150
+        running: island.miniPointedAt
+        onTriggered: island.miniFaded = true
+    }
+    opacity: miniFaded ? 0 : 1
+    Behavior on opacity { NumberAnimation { duration: 150 } }
+    // Going from it to the idle island, its time moves to the idle time's place as the island grows,
+    // instead of fading out and in again there. timeMove goes from 0 to 1 on the way; timeFrom is
+    // where it started, from the island's middle and its top.
+    property Item idleTime: null
+    readonly property bool idleTimeShown: ["left", "center", "right"].some(k => shownGlances[k].includes("time"))
+    property real timeMove: 1
+    readonly property bool timeMoving: timeMove < 1
+    property point timeFrom: Qt.point(0, 0)
+    onMiniChanged: {
+        if (mini) {
+            timeMover.stop()
+            timeMove = 1
+        } else if (mode === "idle" && idleTimeShown && idleTime) {
+            const at = miniTime.mapToItem(island, 0, 0)
+            timeFrom = Qt.point(at.x - width / 2, at.y)
+            timeMover.restart()
+        }
+    }
+    NumberAnimation {
+        id: timeMover
+        target: island
+        property: "timeMove"
+        from: 0
+        to: 1
+        duration: 350
+        easing.type: Easing.OutCubic
+    }
+    // Both ends move as the island grows, so it's placed again at each step.
+    onTimeMoveChanged: {
+        // timeMove itself: timeMoving may not have caught up yet.
+        if (timeMove >= 1 || !idleTime)
+            return
+        const to = idleTime.mapToItem(island, 0, 0)
+        const fromX = width / 2 + timeFrom.x
+        timeFlyer.x = fromX + (to.x - fromX) * timeMove
+        timeFlyer.y = timeFrom.y + (to.y - timeFrom.y) * timeMove
+    }
+    // Its time, kept current while it shows.
+    property string miniClock: L.clockText(new Date())
+    Timer {
+        interval: 2000
+        repeat: true
+        running: island.mini
+        triggeredOnStart: true
+        onTriggered: island.miniClock = L.clockText(new Date())
+    }
     // Switching to a desktop or Activity with a window behind the pill hides it a moment later than
     // usual. Only a pill that's showing stays: a switch doesn't bring a hidden one out.
     property int switchLinger: 300
     property bool lingering: false
     function desktopSwitched() {
         switchTimer.restart()
-        lingering = !tucked
+        lingering = !away
         if (lingerTimer.running)
             lingerTimer.restart()
     }
@@ -360,6 +439,26 @@ Item {
         interval: island.activityFlashTime
         onTriggered: island.activityFlash = false
     }
+    // The same moment after a switch to another virtual desktop, when that's on (glances.desktopChange):
+    // the idle island itself, out from behind a window too, when the pager is one of its glances,
+    // or else the desktops alone in its middle (L.idleGlance).
+    property bool desktopFlash: false
+    readonly property string currentDesktop: (pagerDesktops.find(d => d.current) || {}).id || ""
+    property string lastDesktopId: ""
+    readonly property bool showingSwitch: desktopFlash && glancesShown && glances.desktops === true && pagerDesktops.length > 1
+    onCurrentDesktopChanged: {
+        // Not when the watcher first finds them.
+        if (currentDesktop && lastDesktopId && currentDesktop !== lastDesktopId && glances.desktopChange === true) {
+            desktopFlash = true
+            desktopFlashTimer.restart()
+        }
+        lastDesktopId = currentDesktop
+    }
+    Timer {
+        id: desktopFlashTimer
+        interval: island.activityFlashTime
+        onTriggered: island.desktopFlash = false
+    }
     signal activitySwitcherRequested()
     // KWin's virtual desktops (DesktopWatcher.desktops), and a click on one in the pager.
     property var desktops: []
@@ -403,7 +502,7 @@ Item {
         return L.idleGlance({
             now: now(), show: glances, preview: previewGlances, event: next.length ? next[0] : null,
             battery: battery, charging: charging, batteryState: batteryState, batteryMinutes: batteryMinutes,
-            activityChanged: activityFlash,
+            activityChanged: activityFlash, desktopChanged: desktopFlash,
             temperature: weather ? weather.temperature : NaN, updates: updates, aurUpdates: aurUpdates, devices: btDevices,
             todo: todos && todos.nextOpen && todos.nextOpen.id ? todos.nextOpen : null,
             activity: kdeActivity, desktops: pagerDesktops, volumes: volumeOutputs
@@ -582,6 +681,12 @@ Item {
     }
     readonly property bool showIndicators: micApps.length > 0 || cameraApps.length > 0 || shelf.length > 0
     readonly property real indicatorWidth: showIndicators ? indicators.implicitWidth + 10 : 0
+    // Around the ultra-compact layout's time: as little as still looks like the island. As the
+    // notch, the screen edge is its top, so the time goes right up to it.
+    readonly property var miniPad: {
+        const y = Math.max(2, Math.round(chipHeight / 6))
+        return { x: Math.round((chipHeight + 2 * y) * 0.45), top: pill ? y : 0, bottom: y }
+    }
     readonly property bool cyclePaused: swipePause.running
     property int wheelAccum: 0
     property bool swipeUsed: false
@@ -606,9 +711,11 @@ Item {
     readonly property var shownGlances: previewGlances ? L.previewGlances(placedGlances, enabledGlances)
                                                        : L.shownGlances(placedGlances, glance, liveGlances, glancesShown)
     // An override glance in the middle, which everything but the pills gives way to.
-    readonly property bool showsOverride: glancesShown && !["clock", "none", "activity"].includes(glance.kind)
+    readonly property bool showsOverride: glancesShown && !["clock", "none", "activity", "desktopSwitch"].includes(glance.kind)
     // Just after switching Activity: the desktops at the left, if there's more than one, and the Activity at the right.
     readonly property bool showsActivityFlash: glancesShown && glance.kind === "activity"
+    // Just after switching virtual desktop, without the pager among the glances: the desktops alone, in the middle.
+    readonly property bool showsDesktopSwitch: glancesShown && glance.kind === "desktopSwitch"
     // An override glance's usual width, ends included.
     readonly property real idleBase: !showsOverride ? idleWidth
                     : glance.kind === "event" ? Math.max(idleWidth, px(glance.link ? 290 : 230))
@@ -637,7 +744,7 @@ Item {
     readonly property real idleShift: centring === "middle" ? (idleSides.right - idleSides.left) / 2 : 0
     // How far right of the middle of the screen its own middle is (Main.qml puts it there). It
     // changes just as the width does, so that only the edges that should move do.
-    property real shift: mode === "idle" ? idleShift : 0
+    property real shift: mode === "idle" && !mini ? idleShift : 0
     Behavior on shift { NumberAnimation { duration: island.tucked ? 260 : 350; easing.type: island.tucked ? Easing.InCubic : Easing.OutBack; easing.overshoot: 1.2 } }
     // The middle of the screen, in the island's coordinates. Main.qml works it out from where the
     // island is, as that's rounded to whole pixels: what's kept there would shake as the width changes.
@@ -653,6 +760,9 @@ Item {
                  : Math.max(idleWidth, L.idleRoom(middleWidth, idleEnds, endGap, leftRow.implicitWidth > 0 && rightRow.implicitWidth > 0)),
                 h: barHeight, r: cornerRadius },
         compact: { w: compactPillWidth + indicatorWidth, h: barHeight, r: cornerRadius },
+        // As little room around the time as still looks like the island, with its corners.
+        mini: { w: Math.ceil(miniRow.implicitWidth) + 2 * miniPad.x, h: chipHeight + miniPad.top + miniPad.bottom,
+                r: Math.min(cornerRadius, (chipHeight + miniPad.top + miniPad.bottom) / 2) },
         // Music is wider for its previous / play-pause / next buttons.
         peek: { w: Math.max(2 * peekReach, activity === "jobs" ? (Object.keys(jobControls).length > 0 ? 420 : 360) : activity === "music" ? 390 : 330),
                 h: activity === "jobs" ? 22 + jobRows * 42 : 60, r: 20 },
@@ -661,20 +771,30 @@ Item {
         menu: { w: 290, h: 16 + menuRows.length * 36, r: 22 },
         open: { w: 860, h: panelLoader.item && panelLoader.item.fitHeight > 0 ? panelLoader.item.fitHeight + 14 + 18 : 420, r: 30 }
     })
-    // Behind a full-screen app the pill folds into a sliver at the top edge; an alert grows out of it.
+    // Behind a full-screen app the pill folds into a sliver at the top edge; an alert grows out of
+    // it, and so does the island itself when waiting at the edge brings it out (fullScreenEdge).
     property bool coveredByFullScreen: false
     property real sliverWidth: 120
     readonly property bool closedMode: mode === "idle" || mode === "compact" || mode === "peek"
     // A preview brings it out.
-    readonly property bool tucked: (coveredByFullScreen || displaced || (dodging && !revealed && !lingering)) && closedMode && !previewGlances
+    readonly property bool tucked: ((coveredByFullScreen && !(fullScreenEdge && revealed)) || displaced || (hiddenByWindow && !miniWhenHidden))
+                                   && closedMode && !previewGlances
     // A closing alert can be gone before the mode changes; the size is worked out again when it does.
     readonly property var size: mode === "alert" ? (alert !== null ? L.alertSize(alert.kind, barHeight, cornerRadius, alert) : sizes.idle)
                               : tucked ? { w: sliverWidth, h: 0, r: 6 }
+                              : mini ? sizes.mini
                               : sizes[mode]
-    // In front of the full-screen app while it has something to show, until it has folded away.
-    readonly property bool wantsFront: coveredByFullScreen && (open || alert !== null || height > 0.5)
-    // Where the island sits in its parent; the window's input region must track position too, not just size.
-    readonly property rect inputRect: Qt.rect(x, y, width, height)
+    // In front of the full-screen app while it has something to show, until it has folded away,
+    // and while the edge glows to bring it out.
+    readonly property bool wantsFront: coveredByFullScreen && (open || alert !== null || height > 0.5 || edgeGlow)
+    // Where the island is drawn in its parent, and its outline there, for the blur behind it (InputRegion).
+    readonly property rect shapeRect: Qt.rect(x, y, width, height)
+    readonly property var outline: ({ rect: shapeRect, radius: notch.r, ear: notch.ear, topR: notch.topR })
+    // Where it takes clicks; the window's input region must track position too, not just size.
+    // None as the ultra-compact layout (a mask can't be empty, so a pixel at its corner, as folded away).
+    readonly property rect inputRect: mini ? Qt.rect(x, y, 0, 0) : shapeRect
+    // Whether what's behind it is blurred (Main.qml), when that's on: not once it has faded.
+    readonly property bool blurShows: height > 0.5 && !miniFaded
 
     width: size.w
     height: size.h
@@ -896,7 +1016,7 @@ Item {
     // glances again only when that order changes, not as they come and go: a pill made again
     // would lose the pointer resting on it, and pointing at it would start over.
     Slide {
-        shown: island.mode === "idle"
+        shown: island.mode === "idle" && !island.mini
 
         // The left section, from the left end. Just after switching Activity, the desktops come after it.
         Row {
@@ -1060,6 +1180,12 @@ Item {
                     }
                 }
             }
+            // Just after a switch of virtual desktop, without the pager among the glances: the desktops alone.
+            Pager {
+                objectName: "flashPagerMiddle"
+                names: "flashMiddleDesktopPill"
+                visible: island.showsDesktopSwitch
+            }
             Row {
                 id: centerSection
                 objectName: "glanceCenter"
@@ -1206,11 +1332,16 @@ Item {
                 Glance {
                     key: "time"
                     PillText {
+                        id: glanceTimeText
                         objectName: "glanceTime"
                         text: island.glance.time || ""
                         color: palette.windowText
                         font.weight: Font.DemiBold
                         font.features: { "tnum": 1 }
+                        // The moving time stands in for it on its way here.
+                        opacity: island.timeMoving ? 0 : 1
+                        Component.onCompleted: island.idleTime = glanceTimeText
+                        Component.onDestruction: if (island.idleTime === glanceTimeText) island.idleTime = null
                     }
                 }
             }
@@ -1648,7 +1779,7 @@ Item {
 
 
     Slide {
-        shown: island.showMusic
+        shown: island.showMusic && !island.mini
 
         CoverArt {
             id: art
@@ -1834,7 +1965,7 @@ Item {
     }
 
     Slide {
-        shown: island.showTimer
+        shown: island.showTimer && !island.mini
 
         Kirigami.Icon {
             roundToIconSize: false
@@ -1898,7 +2029,7 @@ Item {
     }
 
     Slide {
-        shown: island.showJobs
+        shown: island.showJobs && !island.mini
 
         JobTile {
             id: jobsTile
@@ -2053,9 +2184,66 @@ Item {
         }
     }
 
+    // The time on its way from the ultra-compact layout to the idle island (timeMove).
+    Text {
+        id: timeFlyer
+        objectName: "timeFlyer"
+        visible: island.timeMoving
+        z: 5
+        text: island.glance.time || island.miniClock
+        color: palette.windowText
+        font.pointSize: island.textPoints
+        font.weight: Font.DemiBold
+        font.features: { "tnum": 1 }
+    }
+
+    // The ultra-compact layout: the time, and the mic and camera dots while they're in use.
+    Slide {
+        objectName: "miniSlide"
+        shown: island.mini
+        Row {
+            id: miniRow
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: island.miniPad.top
+            height: island.chipHeight
+            spacing: island.px(5)
+            Item {
+                width: miniTime.implicitWidth
+                height: parent.height
+                PillText {
+                    id: miniTime
+                    objectName: "miniTime"
+                    text: island.miniClock
+                    color: palette.windowText
+                    font.weight: Font.DemiBold
+                    font.features: { "tnum": 1 }
+                    opacity: island.timeMoving ? 0 : 1
+                }
+            }
+            Rectangle {
+                objectName: "miniMic"
+                visible: island.micApps.length > 0
+                anchors.verticalCenter: parent.verticalCenter
+                width: island.fit(7)
+                height: width
+                radius: width / 2
+                color: "#ff9f0a"
+            }
+            Rectangle {
+                objectName: "miniCamera"
+                visible: island.cameraApps.length > 0
+                anchors.verticalCenter: parent.verticalCenter
+                width: island.fit(7)
+                height: width
+                radius: width / 2
+                color: "#30d158"
+            }
+        }
+    }
+
     Row {
         objectName: "dots"
-        visible: island.activities.length > 1 && island.mode === "compact"
+        visible: island.activities.length > 1 && island.mode === "compact" && !island.mini
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 1
@@ -2103,7 +2291,7 @@ Item {
     Row {
         id: indicators
         objectName: "indicators"
-        visible: island.showIndicators && (island.mode === "idle" || island.mode === "compact")
+        visible: island.showIndicators && (island.mode === "idle" || island.mode === "compact") && !island.mini
         anchors.right: parent.right
         anchors.rightMargin: 12
         anchors.verticalCenter: parent.verticalCenter

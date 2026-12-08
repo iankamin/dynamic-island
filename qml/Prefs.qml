@@ -11,13 +11,13 @@ QtObject {
         style: { look: "notch", accent: "#0a84ff", coverTint: true, liveBars: true, theme: "dark", translucent: false, color: "", opacity: -1 },
         shape: { height: 32, idleWidth: 180, compactWidth: 260, radius: 12, ears: 8 },
         behaviour: { activityPills: true, cycleSeconds: 6, swipeHoldSeconds: 15, pausedMinutes: 5, openOnHover: false, coverLookup: true, lyrics: true, pillLyrics: true, lyricSourcesOff: [],
-                     closeOnFocusLost: false, plasmaClipboard: true, idleScroll: true, dodgeWindows: false, revealDelay: 300, terminal: "" },
+                     closeOnFocusLost: false, plasmaClipboard: true, idleScroll: true, dodgeWindows: false, miniWhenHidden: false, fullScreenEdge: false, revealDelay: 300, terminal: "" },
         weather: { city: "", latitude: 0, longitude: 0, fahrenheit: false },
         quickButtons: { hidden: [], order: "" },
         panel: { time: true, date: true, pages: "", pagesOff: ["updates"] },
         show: { levels: true, notifications: true, privacy: true, devices: true, meetings: true, power: true, jobs: true },
         idle: { mode: "glances", centered: "island", events: true, battery: true, time: true, weather: true, updates: false, todo: true, activity: true, desktops: true, volumes: true,
-                layout: "", musicPill: true, timerPill: true, jobsPill: true, notifications: true, activityChange: true, batteryLow: false, deviceLow: true, batteryCharging: false, batteryPlugged: false,
+                layout: "", musicPill: true, timerPill: true, jobsPill: true, notifications: true, activityChange: true, desktopChange: false, batteryLow: false, deviceLow: true, batteryCharging: false, batteryPlugged: false,
                 animateOnHoverOnly: true, lineHeight: 0 },
         history: { save: true, days: 7, system: true, apps: true, others: true, off: [] },
         fullScreen: { levels: true, jobs: true, privacy: true, devices: true, power: true, allNotifications: false, urgent: [] }
@@ -68,6 +68,10 @@ QtObject {
         property bool idleScroll: prefs.defaults.behaviour.idleScroll
         // Hide while a window is behind the island; waiting this long (ms) at the edge above it brings it out.
         property bool dodgeWindows: prefs.defaults.behaviour.dodgeWindows
+        // While it's hidden behind a window, show a small island with the time and the mic and camera dots.
+        property bool miniWhenHidden: prefs.defaults.behaviour.miniWhenHidden
+        // Over a full-screen app, waiting at the edge above it brings it out too.
+        property bool fullScreenEdge: prefs.defaults.behaviour.fullScreenEdge
         property int revealDelay: prefs.defaults.behaviour.revealDelay
         // What updates and switching who hosts notifications open in, a key from Terminals; "" picks one.
         property string terminal: prefs.defaults.behaviour.terminal
@@ -140,6 +144,8 @@ QtObject {
         // What takes the whole row's place while it applies; the first one wins. activityChange is
         // for a moment after switching Activity; batteryLow is at 15% or less, on battery.
         property bool activityChange: prefs.defaults.idle.activityChange
+        // The same moment after switching virtual desktop.
+        property bool desktopChange: prefs.defaults.idle.desktopChange
         property bool events: prefs.defaults.idle.events
         property bool batteryLow: prefs.defaults.idle.batteryLow
         property bool deviceLow: prefs.defaults.idle.deviceLow

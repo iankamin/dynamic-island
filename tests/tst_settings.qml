@@ -17,8 +17,8 @@ TestCase {
     }
     Component {
         id: winComp
-        // Tall enough that the whole Alerts page fits without scrolling.
-        SettingsWindow { page: 2; visible: true; height: 1400 }
+        // Tall enough that the whole Alerts page, where it starts, fits without scrolling.
+        SettingsWindow { visible: true; height: 1400 }
     }
 
     function make() {
@@ -29,6 +29,7 @@ TestCase {
         prefs.history.save = true
         prefs.host.enabled = false
         const win = createTemporaryObject(winComp, tc, { prefs: prefs })
+        win.showPage("Alerts")
         waitForRendering(win.contentItem)
         return { prefs, win }
     }
@@ -108,7 +109,7 @@ TestCase {
 
     function test_line_height_setting() {
         const { prefs, win } = make()
-        win.page = 3
+        win.showPage("Appearance")
         waitForRendering(win.contentItem)
         const find = name => findChild(win.contentItem, name)
         const system = find("lineHeightSystem"), slider = find("lineHeightSlider"), note = find("lineHeightNote")
@@ -168,7 +169,7 @@ TestCase {
 
     function test_activity_pills() {
         const { prefs, win } = make()
-        win.page = 2
+        win.showPage("Idle island")
         const find = name => findChild(win.contentItem, name)
         const box = find("activityPillsSwitch")
         prefs.behaviour.activityPills = true
@@ -202,7 +203,7 @@ TestCase {
 
     function test_glances_in_three_sections_and_overrides() {
         const { prefs, win } = make()
-        win.page = 3
+        win.showPage("Idle island")
         const find = name => findChild(win.contentItem, name)
         prefs.idle.mode = "glances"
         prefs.behaviour.activityPills = true
@@ -244,7 +245,7 @@ TestCase {
         prefs.behaviour.activityPills = false
         compare(box("music").enabled, false)
         compare(box("time").enabled, true)
-        verify(find("glancesHint").text.includes("Behaviour"))
+        verify(find("glancesHint").text.includes("below"))
         prefs.behaviour.activityPills = true
         prefs.idle.mode = "animation"
         compare(box("time").enabled, false)
@@ -252,24 +253,29 @@ TestCase {
         compare(find("override-events").visible, false)
         prefs.idle.mode = "glances"
         // The overrides, in the order they win.
-        const keys = ["activityChange", "events", "batteryLow", "deviceLow", "volumes", "batteryCharging", "batteryPlugged", "todo"]
+        const keys = ["activityChange", "desktopChange", "events", "batteryLow", "deviceLow", "volumes", "batteryCharging", "batteryPlugged", "todo"]
         const boxes = keys.map(key => find("override-" + key))
-        compare(boxes.map(b => b.checked), [true, true, false, true, true, false, false, true])
+        compare(boxes.map(b => b.checked), [true, false, true, false, true, true, false, false, true])
         // Volumes aren't one of the glances any more.
         compare(findChild(list, list.names + "Row-volumes"), null)
         for (let i = 1; i < boxes.length; ++i)
             verify(boxes[i].mapToItem(null, 0, 0).y > boxes[i - 1].mapToItem(null, 0, 0).y, keys[i])
         verify(boxes[0].mapToItem(null, 0, 0).y > list.mapToItem(null, 0, list.height).y)
-        mouseClick(boxes[2])
+        mouseClick(boxes[3])
         compare(prefs.idle.batteryLow, true)
-        mouseClick(boxes[2])
+        mouseClick(boxes[3])
         compare(prefs.idle.batteryLow, false)
+        // Switching virtual desktop can show the same moment.
+        mouseClick(boxes[1])
+        compare(prefs.idle.desktopChange, true)
+        mouseClick(boxes[1])
+        compare(prefs.idle.desktopChange, false)
         prefs.idle.layout = ""
     }
 
     function test_glance_preview_lasts_while_the_window_is_open() {
         const { prefs, win } = make()
-        win.page = 3
+        win.showPage("Idle island")
         const box = findChild(win.contentItem, "glancePreview")
         tryCompare(box, "visible", true)
         compare(box.checked, false)
@@ -284,7 +290,7 @@ TestCase {
 
     function test_width_when_empty_goes_up_to_the_panels() {
         const { prefs, win } = make()
-        win.page = 0
+        win.showPage("Appearance")
         const row = findChild(win.contentItem, "idleWidthSlider")
         compare([row.from, row.to], [100, 860])
         const slider = row.children.find(c => c.stepSize !== undefined)
@@ -297,7 +303,7 @@ TestCase {
 
     function test_panel_pages_and_quick_buttons() {
         const { prefs, win } = make()
-        win.page = 6
+        win.showPage("Panel")
         const find = name => findChild(win.contentItem, name)
         prefs.panel.pages = ""
         prefs.panel.pagesOff = ["updates"]
@@ -367,7 +373,7 @@ TestCase {
         verify(String(status.color) !== calm)
         button.clicked()
         compare(service.calls[2], "to Plasma")
-        win.page = 8
+        win.showPage("General")
         waitForRendering(win.contentItem)
         compare(find("startAtLogin").checked, true)
         compare(find("startAtLogin").enabled, false)
@@ -377,7 +383,7 @@ TestCase {
 
     function test_close_and_clipboard_choices() {
         const { prefs, win } = make()
-        win.page = 1
+        win.showPage("Panel")
         waitForRendering(win.contentItem)
         const find = name => findChild(win.contentItem, name)
         compare(prefs.behaviour.closeOnFocusLost, false)
@@ -388,6 +394,8 @@ TestCase {
         mouseClick(find("closeOnLeave"))
         compare(prefs.behaviour.closeOnFocusLost, false)
 
+        win.showPage("Clipboard and links")
+        waitForRendering(win.contentItem)
         compare(prefs.behaviour.plasmaClipboard, true)
         compare(find("clipboardMissing").visible, false)
         win.plasmaClipboard = { available: false }
@@ -407,7 +415,7 @@ TestCase {
     function test_terminal_choice() {
         const { prefs, win } = make()
         prefs.behaviour.terminal = ""
-        win.page = 1
+        win.showPage("General")
         waitForRendering(win.contentItem)
         const picker = findChild(win.contentItem, "terminalPicker"), note = findChild(win.contentItem, "terminalNote")
         compare(picker.displayText, "Automatic (none found)")
@@ -442,9 +450,18 @@ TestCase {
         compare(picker.displayText, "Automatic (Alacritty)")
     }
 
+    function test_link_to_the_repository() {
+        const { win } = make()
+        win.showPage("General")
+        const link = findChild(win.contentItem, "repoLink")
+        compare(String(link.url), "https://github.com/iankamin/dynamic-island")
+        compare(link.text, "github.com/iankamin/dynamic-island")
+        tryCompare(link, "visible", true)
+    }
+
     function test_quit_button() {
         const { prefs, win } = make()
-        win.page = 8
+        win.showPage("General")
         waitForRendering(win.contentItem)
         const button = findChild(win.contentItem, "quitIsland"), note = findChild(win.contentItem, "quitNote")
         let quits = 0
@@ -462,9 +479,16 @@ TestCase {
         prefs.host.enabled = false
     }
 
+    // Scrolls the open page so item is in the window, as a person would before clicking it.
+    function scrollTo(win, item) {
+        const flick = findChild(win.contentItem, "settingsPages").children[win.page].contentItem
+        flick.contentY = Math.max(0, Math.min(item.mapToItem(flick.contentItem, 0, 0).y - 40, flick.contentHeight - flick.height))
+        waitForRendering(win.contentItem)
+    }
+
     function test_hide_and_scroll_choices() {
         const { prefs, win } = make()
-        win.page = 1
+        win.showPage("General")
         waitForRendering(win.contentItem)
         const find = name => findChild(win.contentItem, name)
         compare(prefs.behaviour.dodgeWindows, false)
@@ -484,9 +508,27 @@ TestCase {
         compare(prefs.behaviour.revealDelay % 100, 0)
         verify(prefs.behaviour.revealDelay > 0 && prefs.behaviour.revealDelay < 3000)
         prefs.behaviour.revealDelay = 300
+        // The ultra-compact layout is part of hiding behind windows.
+        compare(find("miniWhenHidden").enabled, true)
+        mouseClick(find("miniWhenHidden"))
+        compare(prefs.behaviour.miniWhenHidden, true)
+        mouseClick(find("miniWhenHidden"))
+        compare(prefs.behaviour.miniWhenHidden, false)
         mouseClick(find("dodgeWindows"))
         compare(prefs.behaviour.dodgeWindows, false)
+        compare(find("miniWhenHidden").enabled, false)
+        // The edge over full-screen apps has the same wait.
+        compare(prefs.behaviour.fullScreenEdge, false)
+        mouseClick(find("fullScreenEdge"))
+        compare(prefs.behaviour.fullScreenEdge, true)
+        compare(find("revealDelay").enabled, true)
+        mouseClick(find("fullScreenEdge"))
+        compare(prefs.behaviour.fullScreenEdge, false)
+        compare(find("revealDelay").enabled, false)
 
+        win.showPage("Idle island")
+        waitForRendering(win.contentItem)
+        scrollTo(win, find("idleScroll"))
         compare(prefs.behaviour.idleScroll, true)
         mouseClick(find("idleScroll"))
         compare(prefs.behaviour.idleScroll, false)
@@ -509,7 +551,7 @@ TestCase {
     function test_lyric_source_switch() {
         const { prefs, win } = make()
         prefs.behaviour.lyricSourcesOff = []
-        win.page = 1
+        win.showPage("Music")
         waitForRendering(win.contentItem)
         const box = findChild(win.contentItem, "lyricSource_qq")
         verify(box.checked)
@@ -543,7 +585,7 @@ TestCase {
         // Until the next frame it has no size, and a click would miss it.
         waitForRendering(win.contentItem)
         mouseClick(row)
-        compare(win.page, 8)
+        compare(win.pages[win.page].label, "General")
         compare(win.query, "")
     }
 
@@ -581,7 +623,7 @@ TestCase {
 
     function test_cover_tint_switch() {
         const { prefs, win } = make()
-        win.page = 0
+        win.showPage("Music")
         const box = findChild(win.contentItem, "coverTint")
         verify(box.checked)
         mouseClick(box)
@@ -590,7 +632,7 @@ TestCase {
 
     function test_theme_settings() {
         const { prefs, win } = make()
-        win.page = 0
+        win.showPage("Appearance")
         const picker = findChild(win.contentItem, "themePicker")
         compare(picker.currentValue, "dark")
         prefs.style.theme = "light"
@@ -610,7 +652,7 @@ TestCase {
 
     function test_island_colour_and_opacity() {
         const { prefs, win } = make()
-        win.page = 0
+        win.showPage("Appearance")
         prefs.style.color = ""
         verify(findChild(win.contentItem, "islandColor0").current)
         mouseClick(findChild(win.contentItem, "islandColor3"))
@@ -628,9 +670,66 @@ TestCase {
         compare(findChild(win.contentItem, "blurStrength").visible, false)
     }
 
+    function test_the_list_names_each_page_in_order() {
+        const { win } = make()
+        const stack = findChild(win.contentItem, "settingsPages")
+        compare(stack.children.length, win.pages.length)
+        for (let i = 0; i < win.pages.length; ++i)
+            compare(stack.children[i].title, win.pages[i].label)
+        win.showPage("Music")
+        compare(stack.currentIndex, 3)
+    }
+
+    // The visible items under item that reach past right (in page coordinates).
+    function overflowing(item, page, right, out) {
+        if (!item.visible || item.width <= 0)
+            return out
+        const x = item.mapToItem(page, 0, 0).x
+        if (x + item.width > right + 1)
+            out.push((item.objectName || item.text || String(item)) + " to " + Math.round(x + item.width))
+        else
+            for (let c = 0; c < item.children.length; ++c)
+                overflowing(item.children[c], page, right, out)
+        return out
+    }
+
+    function test_every_page_fits_the_narrowest_window_and_lines_up_on_the_left() {
+        const { win } = make()
+        const stack = findChild(win.contentItem, "settingsPages")
+        const leftOf = name => findChild(win.contentItem, name).mapToItem(null, 0, 0).x
+        win.showPage("Appearance")
+        waitForRendering(win.contentItem)
+        const wide = [leftOf("themePicker"), leftOf("translucent")]
+        // Settings in different sections start at the same place.
+        compare(wide[0], wide[1])
+        win.width = win.minimumWidth
+        for (const p of win.pages) {
+            win.showPage(p.label)
+            waitForRendering(win.contentItem)
+            const page = stack.children[win.page]
+            const column = page.contentItem.contentItem.children[0]
+            compare(overflowing(column, page, page.availableWidth, []), [], p.label)
+        }
+        // Narrower, nothing moves over.
+        win.showPage("Appearance")
+        waitForRendering(win.contentItem)
+        compare([leftOf("themePicker"), leftOf("translucent")], wide)
+    }
+
+    function test_search_says_which_section() {
+        const { win } = make()
+        win.query = "opacity"
+        const hit = win.results.find(r => r.label === "Opacity")
+        verify(hit !== undefined)
+        compare(hit.where, "Appearance › Transparency")
+        // The section's name counts too.
+        win.query = "hiding window"
+        verify(win.results.some(r => r.label === "Hide the island when a window is behind it"))
+    }
+
     function test_holiday_settings() {
         const { prefs, win } = make()
-        win.page = 4
+        win.showPage("Calendar")
         const picker = findChild(win.contentItem, "holidayCountry")
         prefs.calendar.holidays = "auto"
         compare(picker.currentValue, "auto")

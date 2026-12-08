@@ -334,6 +334,32 @@ TestCase {
         compare(g({ show: Object.assign({}, show, { activityChange: false }) }).kind, "event")
     }
 
+    function test_idle_glance_after_switching_desktop() {
+        const desk = (n, current) => ({ id: "d" + n, number: n, name: "Desktop " + n, current: current })
+        const show = { activityChange: true, events: true, time: true }
+        const soon = { title: "Gym", start: new Date(2026, 9, 23, 17, 0), end: new Date(2026, 9, 23, 18, 0), allDay: false }
+        const g = (over) => L.idleGlance(Object.assign({ now: new Date(2026, 9, 23, 16, 35), show: show, battery: 80, charging: false, temperature: NaN,
+                                                         activity: { id: "1", name: "Gaming", icon: "" }, desktopChanged: true,
+                                                         desktops: [desk(1, false), desk(2, true)], event: soon }, over))
+        // Off unless chosen.
+        compare(g({}).kind, "event")
+        const on = Object.assign({}, show, { desktopChange: true })
+        // Without the pager among the glances: the desktops alone, and the pills give way, as to any override.
+        compare(g({ show: on }).kind, "desktopSwitch")
+        verify(L.isOverride(g({ show: on })))
+        // With it: the glances themselves, any other override giving way for the moment.
+        const withPager = Object.assign({}, on, { desktops: true })
+        compare(g({ show: withPager }).kind, "clock")
+        compare(g({ show: withPager }).showDesktops, true)
+        compare(g({ show: withPager, desktopChanged: false }).kind, "event")
+        // An Activity switch comes first; it doesn't need that one to be on, though.
+        compare(g({ show: on, activityChanged: true }).kind, "activity")
+        compare(g({ show: Object.assign({}, on, { activityChange: false }) }).kind, "desktopSwitch")
+        // One desktop has nothing to show; a preview has no overrides.
+        compare(g({ show: on, desktops: [desk(1, true)] }).kind, "event")
+        compare(g({ show: on, preview: true }).kind, "clock")
+    }
+
     function test_glance_layout() {
         compare(L.glanceLayout(""), L.GLANCE_LAYOUT)
         compare(L.GLANCE_SECTIONS.map(s => s.title), ["Left Glance", "Center Glance", "Right Glance"])

@@ -1025,7 +1025,8 @@ Item {
 
         function test_switching_activity_shows_it_for_a_moment() {
             const { island } = make(null)
-            island.activityFlashTime = 400
+            // Long enough to look at it, even on a slow first run.
+            island.activityFlashTime = 1500
             island.battery = 60
             island.glances = ({ time: true, battery: true, activityChange: true })
             island.desktops = desks(2)
@@ -1049,10 +1050,12 @@ Item {
             settle(island)
             waitForRendering(island, 100)
             const leftEnd = left.mapToItem(island, left.width, 0).x, flashAt = flash.mapToItem(island, 0, 0).x
+            // Measured while it's still up.
+            compare(flash.visible, true)
             verify(left.mapToItem(island, 0, 0).x >= 12 && leftEnd < flashAt, leftEnd + " < " + flashAt)
             verify(flash.mapToItem(island, flash.width, 0).x <= island.width - 12)
             // A rename isn't a switch either; the moment ends on its own.
-            tryVerify(() => island.glance.kind === "clock", 2000)
+            tryVerify(() => island.glance.kind === "clock", 3000)
             island.kdeActivity = ({ id: "2", name: "Games", icon: "" })
             compare(island.glance.kind, "clock")
             compare(findChild(island, "glanceTime").visible, true)
@@ -1066,6 +1069,76 @@ Item {
             compare(island.glance.kind, "activity")
             tryCompare(flash, "visible", true)
             compare(findChild(island, "flashPager").visible, false)
+        }
+
+        function test_switching_desktop_without_the_pager_shows_the_desktops_alone() {
+            const { island } = make(null)
+            // Long enough to look at it, even on a slow first run.
+            island.activityFlashTime = 1500
+            island.battery = 60
+            island.glances = ({ time: true, battery: true, activityChange: true })
+            island.kdeActivity = ({ id: "1", name: "Work", icon: "" })
+            // Finding them isn't a switch, and switching does nothing unless chosen.
+            island.desktops = desks(1)
+            island.desktops = desks(2)
+            compare(island.glance.kind, "clock")
+            island.glances = ({ time: true, battery: true, activityChange: true, desktopChange: true })
+            island.desktops = desks(3)
+            compare(island.glance.kind, "desktopSwitch")
+            const middle = findChild(island, "flashPagerMiddle")
+            tryCompare(middle, "visible", true)
+            tryCompare(findChild(island, "flashMiddleDesktopPill2"), "color", island.palette.accent)
+            // Only the desktops: no Activity, time, battery or override text.
+            for (const name of ["flashActivity", "flashPager", "glanceTime", "batteryRing", "glanceIcon", "glanceTitle"])
+                compare(findChild(island, name).visible, false, name)
+            settle(island)
+            waitForRendering(island, 100)
+            const centre = middle.mapToItem(island, middle.width / 2, 0).x
+            verify(Math.abs(centre - island.width / 2) <= 1, centre + " vs " + island.width / 2)
+            tryVerify(() => island.glance.kind === "clock", 3000)
+            compare(middle.visible, false)
+            compare(findChild(island, "glanceTime").visible, true)
+        }
+
+        function test_switching_desktop_with_the_pager_shows_the_idle_island() {
+            const { island } = make(null)
+            island.activityFlashTime = 1500
+            island.battery = 10
+            island.charging = false
+            island.glances = ({ time: true, desktops: true, desktopChange: true })
+            island.desktops = desks(1)
+            // Hidden behind a window, a switch brings the idle island out for the moment, pager and all.
+            island.dodge = true
+            island.windowsBehind = bigWindow
+            compare(island.tucked, true)
+            island.desktops = desks(2)
+            compare(island.glance.kind, "clock")
+            compare(island.tucked, false)
+            tryCompare(island, "height", island.barHeight)
+            tryCompare(findChild(island, "glancePager"), "visible", true)
+            compare(findChild(island, "flashPagerMiddle").visible, false)
+            tryCompare(island, "tucked", true, 3000)
+            // From the ultra-compact layout too.
+            island.miniWhenHidden = true
+            compare(island.mini, true)
+            island.desktops = desks(3)
+            compare(island.mini, false)
+            tryCompare(island, "height", island.barHeight)
+            tryCompare(island, "mini", true, 3000)
+            // Not from behind a full-screen app.
+            island.coveredByFullScreen = true
+            island.desktops = desks(1)
+            compare(island.tucked, true)
+            island.coveredByFullScreen = false
+            tryVerify(() => !island.desktopFlash, 3000)
+            // Out in the open, an override gives way for the moment, so the pager can be seen.
+            island.windowsBehind = []
+            island.glances = ({ time: true, desktops: true, desktopChange: true, batteryLow: true })
+            compare(island.glance.kind, "batteryLow")
+            island.desktops = desks(2)
+            compare(island.glance.kind, "clock")
+            tryCompare(findChild(island, "glancePager"), "visible", true)
+            tryVerify(() => island.glance.kind === "batteryLow", 3000)
         }
 
         function test_turn_dots_stay_below_the_title() {
@@ -2289,6 +2362,172 @@ Item {
                 island[why] = false
                 tryCompare(island, "revealed", true)
             }
+        }
+
+        function test_ultra_compact_while_a_window_hides_it() {
+            const { island } = make(null)
+            island.dodge = true
+            island.windowsBehind = bigWindow
+            compare(island.tucked, true)
+            // Off unless chosen.
+            compare(island.mini, false)
+            island.miniWhenHidden = true
+            compare(island.mini, true)
+            compare(island.tucked, false)
+            compare(island.away, true)
+            // Just the time, in the island's own text size, as small as that allows.
+            const time = findChild(island, "miniTime")
+            compare(time.text, L.clockText(new Date()))
+            compare(time.font.pointSize, island.textPoints)
+            tryCompare(findChild(island, "miniSlide"), "opacity", 1)
+            tryCompare(island, "height", island.sizes.mini.h)
+            verify(island.height < island.barHeight, island.height)
+            tryCompare(island, "width", island.sizes.mini.w)
+            verify(island.width < time.implicitWidth + island.chipHeight + 2 * island.miniPad.bottom, island.width)
+            // As the notch, the time goes right up to the screen edge; as the pill, it's in the middle.
+            compare(island.miniPad.top, 0)
+            compare(island.height, island.chipHeight + island.miniPad.bottom)
+            island.pill = true
+            tryCompare(island, "height", island.chipHeight + 2 * island.miniPad.bottom)
+            compare(island.miniPad.top, island.miniPad.bottom)
+            island.pill = false
+            tryCompare(island, "height", island.chipHeight + island.miniPad.bottom)
+            // With the island's own corners, and in the middle.
+            compare(island.size.r, Math.min(island.cornerRadius, island.height / 2))
+            compare(island.shift, 0)
+            // The mic and camera dots while they're in use, and nothing else of the idle island.
+            const narrow = island.width
+            island.micApps = ["Discord"]
+            island.cameraApps = ["Zoom"]
+            verify(findChild(island, "miniMic").visible)
+            verify(findChild(island, "miniCamera").visible)
+            compare(findChild(island, "indicators").visible, false)
+            // Rows are laid out again on the next frame.
+            tryVerify(() => island.width > narrow)
+            // It takes no clicks: they go to the window behind it. It's still blurred behind.
+            compare(island.inputRect.width, 0)
+            compare(island.inputRect.height, 0)
+            compare(island.shapeRect.width, island.width)
+            verify(island.blurShows)
+            // Pointing at it fades it after a moment, with nothing blurred behind it then.
+            island.pointer = Qt.point(island.x + island.width / 2, island.y + 4)
+            verify(island.miniPointedAt)
+            tryCompare(island, "opacity", 0)
+            compare(island.blurShows, false)
+            island.pointer = Qt.point(island.x + island.width + 50, island.y + 4)
+            tryCompare(island, "opacity", 1)
+            verify(island.blurShows)
+            // At the edge it doesn't fade: it grows into the idle island.
+            island.revealDelay = 300
+            island.pointer = Qt.point(island.x + island.width / 2, island.y)
+            island.edgeX = middleOf(island)
+            verify(island.edgeGlow)
+            compare(island.miniPointedAt, false)
+            wait(200)
+            compare(island.opacity, 1)
+            tryCompare(island, "revealed", true, 1000)
+            compare(island.mini, false)
+            compare(island.inputRect, island.shapeRect)
+            tryCompare(island, "height", island.barHeight)
+            // And goes back once the pointer has gone.
+            island.edgeX = -1
+            island.pointer = Qt.point(-1, -1)
+            tryCompare(island, "mini", true, 1500)
+            // Not over a full-screen app, nor while notifications take the top.
+            island.coveredByFullScreen = true
+            compare(island.mini, false)
+            compare(island.tucked, true)
+            island.coveredByFullScreen = false
+            island.displaced = true
+            compare(island.mini, false)
+            island.displaced = false
+            compare(island.mini, true)
+        }
+
+        function test_time_moves_from_the_mini_island_to_its_idle_place() {
+            const { island } = make(null)
+            island.battery = 60
+            island.glances = ({ time: true, battery: true, weather: false })
+            island.dodge = true
+            island.miniWhenHidden = true
+            island.windowsBehind = bigWindow
+            tryCompare(island, "height", island.sizes.mini.h)
+            settle(island)
+            const idleTime = findChild(island, "glanceTime"), miniTime = findChild(island, "miniTime")
+            const flyer = findChild(island, "timeFlyer")
+            verify(island.idleTime === idleTime)
+            // The window goes: the island grows, and the time moves from the middle to its place.
+            island.windowsBehind = []
+            verify(island.timeMoving)
+            verify(flyer.visible)
+            compare(idleTime.opacity, 0)
+            compare(miniTime.opacity, 0)
+            const start = flyer.x + flyer.width / 2
+            verify(Math.abs(start - island.width / 2) <= 2, start + " vs " + island.width / 2)
+            const xs = []
+            tryVerify(() => { xs.push(flyer.x); return !island.timeMoving }, 1000)
+            compare(flyer.visible, false)
+            compare(idleTime.opacity, 1)
+            // It went the whole way, a step at a time.
+            const end = idleTime.mapToItem(island, 0, 0)
+            verify(xs.length > 3, xs.length)
+            verify(Math.abs(xs[xs.length - 2] - end.x) <= 3, xs[xs.length - 2] + " vs " + end.x)
+            // Without the time among the glances it just fades, as before.
+            island.glances = ({ battery: true })
+            island.windowsBehind = bigWindow
+            tryCompare(island, "mini", true)
+            island.windowsBehind = []
+            compare(island.timeMoving, false)
+            // Shrinking back stops it on the way.
+            island.glances = ({ time: true, battery: true })
+            island.windowsBehind = bigWindow
+            tryCompare(island, "mini", true)
+            island.windowsBehind = []
+            verify(island.timeMoving)
+            island.windowsBehind = bigWindow
+            compare(island.timeMoving, false)
+            compare(miniTime.opacity, 1)
+        }
+
+        function test_full_screen_edge_brings_the_island_out() {
+            const { island } = make(null)
+            island.revealDelay = 300
+            island.coveredByFullScreen = true
+            tryCompare(island, "height", 0)
+            // Off, the edge does nothing over a full-screen app.
+            island.edgeX = middleOf(island)
+            compare(island.edgeGlow, false)
+            wait(400)
+            compare(island.tucked, true)
+            island.edgeX = -1
+            island.fullScreenEdge = true
+            island.edgeX = middleOf(island)
+            compare(island.edgeGlow, true)
+            // In front, so the glow can be seen over the app.
+            verify(island.wantsFront)
+            tryCompare(island, "revealed", true, 1000)
+            compare(island.tucked, false)
+            tryCompare(island, "height", island.barHeight)
+            verify(island.wantsFront)
+            // Once the pointer has gone, it folds away again.
+            island.edgeX = -1
+            tryCompare(island, "tucked", true, 1500)
+            tryCompare(island, "wantsFront", false, 1500)
+        }
+
+        function test_going_full_screen_hides_a_revealed_island() {
+            const { island } = make(null)
+            island.dodge = true
+            island.fullScreenEdge = true
+            island.revealDelay = 0
+            island.windowsBehind = bigWindow
+            island.edgeX = middleOf(island)
+            tryCompare(island, "revealed", true)
+            island.edgeX = -1
+            island.coveredByFullScreen = true
+            compare(island.hiddenBy, "fullScreen")
+            compare(island.revealed, false)
+            compare(island.tucked, true)
         }
 
         function test_tour_steps_through_and_finishes() {

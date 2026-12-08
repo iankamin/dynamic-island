@@ -30,23 +30,30 @@ Window {
         traceStep("first frame drawn")
     }
 
+    // Both, for when the window shows.
+    function updateRegions() {
+        updateInputRegion()
+        updateBlur()
+    }
     function updateInputRegion() {
         if (prefs.host.enabled) {
             updateShapes()
             return
         }
         InputRegion.set(root, island.inputRect)
-        updateBlur()
     }
+    // The blur follows the island's outline as it's drawn, the notch's curves out at the top included.
     function updateBlur() {
         if (prefs.host.enabled)
             updateShapes()
         else
-            InputRegion.setBlur(root, island.inputRect, island.blurRadius, island.blurBehind && island.translucent && island.height > 0.5)
+            InputRegion.setBlur(root, island.outline, island.blurBehind && island.translucent && island.blurShows)
     }
-    // The island and its notifications together.
+    // The island and its notifications together. As the ultra-compact layout the island takes no
+    // clicks, and once it has faded nothing behind it is blurred.
     function updateShapes() {
-        InputRegion.setShapes(root, [{ rect: island.inputRect, radius: island.blurRadius }].concat(stack.shapes()), island.blurBehind && island.translucent)
+        InputRegion.setShapes(root, [Object.assign({ input: !island.mini, blur: island.blurShows }, island.outline)].concat(stack.shapes()),
+                              island.blurBehind && island.translucent)
     }
 
     // For closing when the focus is lost. The wait lets it settle: it can leave and come straight back.
@@ -405,7 +412,7 @@ Window {
         terminals.refresh()
         const missing = terminals.installed.length === 0
         root.alert({ kind: "job", ok: false, title: missing ? L.NO_TERMINAL : "Couldn't open the terminal",
-                     body: missing ? L.INSTALL_TERMINAL : "Choose another in Settings → Behaviour." }, 5000)
+                     body: missing ? L.INSTALL_TERMINAL : "Choose another in Settings → General → Terminal." }, 5000)
     }
 
     UpdatesWatcher {
@@ -420,12 +427,13 @@ Window {
 
     DesktopWatcher {
         id: desktopWatcher
-        enabled: prefs.idle.mode === "glances" && (prefs.idle.desktops || prefs.idle.activityChange)
+        enabled: prefs.idle.mode === "glances" && (prefs.idle.desktops || prefs.idle.activityChange || prefs.idle.desktopChange)
     }
 
     DodgeWatcher {
         id: dodgeWatcher
-        enabled: prefs.behaviour.dodgeWindows
+        // Also over full-screen apps, for the edge above the island.
+        enabled: prefs.behaviour.dodgeWindows || prefs.behaviour.fullScreenEdge
         onDesktopSwitched: island.desktopSwitched()
     }
 
@@ -607,7 +615,6 @@ Window {
         customColor: prefs.style.color || "transparent"
         fillOpacity: L.islandOpacity(prefs.style.opacity, prefs.style.translucent) / 100
         blurBehind: prefs.style.translucent
-        onBlurRadiusChanged: root.updateBlur()
         onTranslucentChanged: root.updateBlur()
         onBlurBehindChanged: root.updateBlur()
         audioLevel: prefs.style.liveBars ? soundSource.outputLevel : -1
@@ -699,6 +706,9 @@ Window {
         openOnHover: prefs.behaviour.openOnHover
         idleScroll: prefs.behaviour.idleScroll
         dodge: prefs.behaviour.dodgeWindows
+        miniWhenHidden: prefs.behaviour.miniWhenHidden
+        pointer: dodgeWatcher.pointer
+        fullScreenEdge: prefs.behaviour.fullScreenEdge
         windowsBehind: dodgeWatcher.windows
         edgeX: dodgeWatcher.edgeX
         revealDelay: prefs.behaviour.revealDelay
@@ -715,7 +725,7 @@ Window {
         batteries: SystemStatus.batteries
         idleMode: prefs.idle.mode
         glances: ({ events: prefs.idle.events, battery: prefs.idle.battery, time: prefs.idle.time, weather: prefs.idle.weather, updates: prefs.idle.updates, todo: prefs.idle.todo, meetings: prefs.show.meetings,
-                    activity: prefs.idle.activity, desktops: prefs.idle.desktops, volumes: prefs.idle.volumes, activityChange: prefs.idle.activityChange, notifications: prefs.idle.notifications,
+                    activity: prefs.idle.activity, desktops: prefs.idle.desktops, volumes: prefs.idle.volumes, activityChange: prefs.idle.activityChange, desktopChange: prefs.idle.desktopChange, notifications: prefs.idle.notifications,
                     batteryLow: prefs.idle.batteryLow, deviceLow: prefs.idle.deviceLow, batteryCharging: prefs.idle.batteryCharging, batteryPlugged: prefs.idle.batteryPlugged })
         pills: ({ music: prefs.idle.musicPill, timer: prefs.idle.timerPill, jobs: prefs.idle.jobsPill })
         glanceLayout: L.glanceLayout(prefs.idle.layout)
@@ -768,6 +778,8 @@ Window {
             calendarSource.refreshIfStale()
         }
         onInputRectChanged: root.updateInputRegion()
+        onOutlineChanged: root.updateBlur()
+        onBlurShowsChanged: root.updateBlur()
         coveredByFullScreen: fullScreen.active
     }
 
@@ -887,7 +899,7 @@ Window {
             if (root.visible === SystemStatus.editMode) {
                 island.open = false
                 root.visible = !SystemStatus.editMode
-                root.updateInputRegion()
+                root.updateRegions()
             }
         }
         function onAboutToScreenshot() { island.open = false }
@@ -903,7 +915,7 @@ Window {
         AppConfig.writeIcon(iconAccent)
         // The first To-Do version's list, moved over once.
         todoStore.importLegacy()
-        updateInputRegion()
+        updateRegions()
         PlasmaSettings.setOsdEnabled(!islandLevels)
         started = true
         if (overhears)

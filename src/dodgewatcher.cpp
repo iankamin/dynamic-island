@@ -35,6 +35,7 @@ void DodgeWatcher::setEnabled(bool on)
         unload();
         setWindows({});
         setEdgeX(-1);
+        setPointer({-1, -1});
     }
     Q_EMIT enabledChanged();
 }
@@ -49,6 +50,14 @@ void DodgeWatcher::reportEdge(int x)
 {
     if (m_enabled)
         setEdgeX(qMax(-1, x));
+}
+
+void DodgeWatcher::reportPointer(int x, int y)
+{
+    if (!m_enabled)
+        return;
+    // Anything off the surface means it's elsewhere.
+    setPointer(x < 0 || y < 0 ? QPointF(-1, -1) : QPointF(x, y));
 }
 
 void DodgeWatcher::reportSwitch()
@@ -86,6 +95,14 @@ void DodgeWatcher::setEdgeX(int x)
         return;
     m_edgeX = x;
     Q_EMIT edgeXChanged();
+}
+
+void DodgeWatcher::setPointer(const QPointF &at)
+{
+    if (at == m_pointer)
+        return;
+    m_pointer = at;
+    Q_EMIT pointerChanged();
 }
 
 void DodgeWatcher::load()

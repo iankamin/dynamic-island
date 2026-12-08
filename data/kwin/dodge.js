@@ -1,6 +1,6 @@
 // Loaded into KWin by the island (src/dodgewatcher.cpp) while it's set to hide behind windows.
-// Reports the windows near the top of the island's surface, and where the pointer is along the
-// screen edge there. KWin sees the pointer wherever it is, so the island needs no strip of its own
+// Reports the windows near the top of the island's surface, where the pointer is along the screen
+// edge there, and where it is just below the edge (for the small island shown while it hides). KWin sees the pointer wherever it is, so the island needs no strip of its own
 // along the edge, which would swallow clicks meant for the window behind it.
 //
 // Positions are relative to the island's surface. The island works out what they mean for its pill.
@@ -11,10 +11,13 @@ const IFACE = "io.github.alnyz.DynamicIsland.Dodge";
 const BAND = 80;
 // How close to the edge counts as at it.
 const EDGE = 2;
+// How far down the pointer is followed, for the small island shown while it hides: deep enough for it.
+const POINTER_BAND = 64;
 
 let island = null;
 let windows = "[]";
 let edge = -1;
+let pointer = [-1, -1];
 let tracking = false;
 
 function isIsland(w) {
@@ -62,6 +65,29 @@ function edgeNow() {
     return (p.x - g.x) | 0;
 }
 
+// Where the pointer is near the top of the island's surface, or [-1, -1].
+function pointerNow() {
+    if (!tracking || !island)
+        return [-1, -1];
+    const p = workspace.cursorPos;
+    const g = island.frameGeometry;
+    if (p.y < g.y || p.y >= g.y + POINTER_BAND || p.x < g.x || p.x >= g.x + g.width)
+        return [-1, -1];
+    return [(p.x - g.x) | 0, (p.y - g.y) | 0];
+}
+
+function samePoint(a, b) {
+    return a[0] === b[0] && a[1] === b[1];
+}
+
+function sendPointer() {
+    const now = pointerNow();
+    if (samePoint(now, pointer))
+        return;
+    pointer = now;
+    callDBus(SERVICE, PATH, IFACE, "reportPointer", pointer[0], pointer[1]);
+}
+
 function sendEdge() {
     const now = edgeNow();
     if (now === edge)
@@ -76,14 +102,26 @@ edgeTimer.interval = 50;
 edgeTimer.singleShot = true;
 edgeTimer.timeout.connect(sendEdge);
 
+const pointerTimer = new QTimer();
+pointerTimer.interval = 50;
+pointerTimer.singleShot = true;
+pointerTimer.timeout.connect(sendPointer);
+
 function onCursor() {
     const now = edgeNow();
-    if (now === edge)
-        return;
-    if (now < 0 || edge < 0)
-        sendEdge();
-    else if (!edgeTimer.active)
-        edgeTimer.start();
+    if (now !== edge) {
+        if (now < 0 || edge < 0)
+            sendEdge();
+        else if (!edgeTimer.active)
+            edgeTimer.start();
+    }
+    const at = pointerNow();
+    if (!samePoint(at, pointer)) {
+        if (at[0] < 0 || pointer[0] < 0)
+            sendPointer();
+        else if (!pointerTimer.active)
+            pointerTimer.start();
+    }
 }
 
 // The pointer only matters while something is behind the island.
@@ -96,6 +134,7 @@ function track(on) {
     else
         workspace.cursorPosChanged.disconnect(onCursor);
     sendEdge();
+    sendPointer();
 }
 
 function update() {

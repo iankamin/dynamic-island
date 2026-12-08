@@ -34,8 +34,11 @@ bool KWinScript::load(const QString &name, const QString &resource)
         qWarning("KWinScript: KWin did not load %s", qPrintable(name));
         return false;
     }
-    bus.call(QDBusMessage::createMethodCall(QStringLiteral("org.kde.KWin"), QStringLiteral("/Scripting/Script") + QString::number(id.value()),
-                                            QStringLiteral("org.kde.kwin.Script"), QStringLiteral("run")));
+    // Not /Scripting/Script<id>'s run(): KWin numbers a script by how many are loaded, so once one
+    // has gone, the new one can get the number of another that's still there. It doesn't get that
+    // path, and run() goes to the other script, which is already running: this one never would.
+    // start() runs every loaded script that isn't running yet, as System Settings does on Apply.
+    bus.call(scripting(QStringLiteral("start")));
     return true;
 }
 
