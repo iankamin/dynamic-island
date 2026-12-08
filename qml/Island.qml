@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls as QQC
 import QtQuick.Shapes
+import QtQuick.Effects
 import org.kde.kirigami as Kirigami
 import "logic.js" as L
 import "weather.js" as W
@@ -262,6 +263,9 @@ Item {
     property bool fullScreenEdge: false
     // While a window hides it, it shrinks to the ultra-compact layout (mini) instead of folding away.
     property bool miniWhenHidden: false
+    // What it shows: "time", or an animation as for the idle island ("builtin:cat", or a file URL).
+    property string miniShows: "time"
+    readonly property bool miniAnimated: miniShows !== "" && miniShows !== "time"
     property var windowsBehind: []
     property real edgeX: -1
     // Where the pointer is near the top, in the parent's coordinates (DodgeWatcher), or (-1, -1).
@@ -314,21 +318,45 @@ Item {
     Behavior on opacity { NumberAnimation { duration: 150 } }
     // Going from it to the idle island, its time moves to the idle time's place as the island grows,
     // instead of fading out and in again there. timeMove goes from 0 to 1 on the way; timeFrom is
-    // where it started, from the island's middle and its top.
+    // where it started, in the island's parent.
     property Item idleTime: null
-    readonly property bool idleTimeShown: ["left", "center", "right"].some(k => shownGlances[k].includes("time"))
+    // Which of the idle island's sections the time is in, or "".
+    readonly property string timeSection: ["left", "center", "right"].find(k => shownGlances[k].includes("time")) || ""
     property real timeMove: 1
     readonly property bool timeMoving: timeMove < 1
+    // Into the ultra-compact layout, or out of it.
+    property bool timeShrinking: false
     property point timeFrom: Qt.point(0, 0)
+    // Where the time is in its row, which goes along with it.
+    property point timeInRow: Qt.point(0, 0)
+    // The sides keep to their side of the time while it moves, and while the small layout shows
+    // (the idle island fades out after the time has arrived).
+    readonly property bool timeLocked: timeMoving || mini
+    // Where the moving time is, in the island, and where the sides stop beside what goes along with
+    // it. They fade out on the way there (TimeSide), so half of something never reads as part of the time.
+    readonly property real flyerX: timeFlyer.x - x
+    readonly property real timeEdgeLeft: timeSection === "center" ? centerClip.x + glanceRow.x : flyerX
+    readonly property real timeEdgeRight: timeSection === "center" ? centerClip.x + glanceRow.x + glanceRow.width : flyerX + timeFlyer.width
     onMiniChanged: {
-        if (mini) {
-            timeMover.stop()
-            timeMove = 1
-        } else if (mode === "idle" && idleTimeShown && idleTime) {
-            const at = miniTime.mapToItem(island, 0, 0)
-            timeFrom = Qt.point(at.x - width / 2, at.y)
-            timeMover.restart()
+        // Turning back on the way, it goes back from where it is.
+        const from = timeMoving ? Qt.point(timeFlyer.x, timeFlyer.y) : null
+        timeMover.stop()
+        timeMove = 1
+        if (mode !== "idle" || timeSection === "" || !idleTime || !parent)
+            return
+        if (from) {
+            timeFrom = from
+        } else if (mini) {
+            // Only from the idle island as it was showing, not from folded away.
+            if (height < barHeight / 2)
+                return
+            timeFrom = idleTime.mapToItem(parent, 0, 0)
+        } else {
+            timeFrom = miniTime.mapToItem(parent, 0, 0)
         }
+        timeShrinking = mini
+        timeInRow = idleTime.mapToItem(timeSection === "left" ? leftRow : timeSection === "right" ? rightRow : glanceRow, 0, 0)
+        timeMover.restart()
     }
     NumberAnimation {
         id: timeMover
@@ -339,15 +367,42 @@ Item {
         duration: 350
         easing.type: Easing.OutCubic
     }
-    // Both ends move as the island grows, so it's placed again at each step.
+    // In one straight, eased line from where it was to where it lands, whatever the island does on
+    // the way: its width springs past the idle size and back, and its content slides in.
     onTimeMoveChanged: {
         // timeMove itself: timeMoving may not have caught up yet.
         if (timeMove >= 1 || !idleTime)
             return
-        const to = idleTime.mapToItem(island, 0, 0)
-        const fromX = width / 2 + timeFrom.x
-        timeFlyer.x = fromX + (to.x - fromX) * timeMove
+        const to = timeShrinking ? miniTimeLanding() : idleTimeLanding()
+        timeFlyer.x = timeFrom.x + (to.x - timeFrom.x) * timeMove
         timeFlyer.y = timeFrom.y + (to.y - timeFrom.y) * timeMove
+    }
+    // Where the idle time will be once the island has grown, in its parent: where it sits in its
+    // row, and where that row goes at the idle island's size, as the rows below place themselves.
+    function idleTimeLanding() {
+        const w = sizes.idle.w
+        // From the parent's middle, where Main.qml centres it: its own x wavers as it grows.
+        const left = Math.round((parent ? centreOf(parent.width) : x + width / 2 - shift) + idleShift - centreOf(w))
+        const section = timeSection || "center"
+        const row = section === "left" ? leftRow : section === "right" ? rightRow : glanceRow
+        const rowX = section === "left" ? 12
+                   : section === "right" ? w - 12 - chipsWidth - rightRow.implicitWidth
+                   : (centring !== "island" ? w / 2 - idleShift - middleWidth / 2 : L.middleX(w, middleWidth, idleEnds.left, idleEnds.right))
+                     + (middleWidth - glanceRow.implicitWidth) / 2
+        const inRow = idleTime.mapToItem(row, 0, 0)
+        return Qt.point(left + rowX + inRow.x, y + (barHeight - chipHeight) / 2 + inRow.y)
+    }
+    // The same for the ultra-compact layout's time, once the island has shrunk.
+    function miniTimeLanding() {
+        const w = sizes.mini.w
+        const left = Math.round((parent ? centreOf(parent.width) : x + width / 2 - shift) - centreOf(w))
+        const inRow = miniTime.mapToItem(miniRow, 0, 0)
+        return Qt.point(left + Math.round(centreOf(w) - centreOf(miniRow.implicitWidth)) + inRow.x, y + miniPad.top + inRow.y)
+    }
+    // Where anchors take the middle of something w wide to be; what they centre on it then goes on a
+    // whole pixel (alignWhenCentered).
+    function centreOf(w) {
+        return Math.trunc(w) % 2 ? (w + 1) / 2 : w / 2
     }
     // Its time, kept current while it shows.
     property string miniClock: L.clockText(new Date())
@@ -421,6 +476,9 @@ Item {
     property var glances: ({ events: true, battery: true, time: true, weather: true, updates: false, todo: true, deviceLow: true })
     // KDE's current Activity (ActivityWatcher.activity); `activity` above is what the pill itself is showing.
     property var kdeActivity: ({})
+    // Every Activity's name (ActivityWatcher.names). Just after a switch, the island keeps room for
+    // the longest, so it's the same size whichever Activity it shows.
+    property var activityNames: []
     // After a switch to another Activity, for this long, the activityChange glance shows it.
     property int activityFlashTime: 1000
     property bool activityFlash: false
@@ -478,6 +536,14 @@ Item {
     }
     // A long Activity name is cut short instead of stretching the pill.
     readonly property int activityNameWidth: Math.min(Math.ceil(activityMetrics.advanceWidth) + 2, px(110))
+    // The same for the moment after a switch, as wide as the longest name of them all needs.
+    FontMetrics {
+        id: activityFont
+        font.pointSize: island.textPoints
+        font.weight: Font.DemiBold
+    }
+    readonly property int activityFlashNameWidth: Math.min(Math.max(Math.ceil(activityMetrics.advanceWidth),
+                                                                    ...activityNames.map(n => Math.ceil(activityFont.advanceWidth(n)))) + 2, px(110))
     // Official packages waiting for an update; -1 while unknown. updatePackages lists them.
     property int updates: -1
     property var updatePackages: []
@@ -813,7 +879,16 @@ Item {
     Behavior on height { NumberAnimation { duration: island.tucked ? 260 : 350; easing.type: island.tucked ? Easing.InCubic : Easing.OutBack; easing.overshoot: 1.2 } }
 
     // The position timer only runs while playing, so fetch once on open.
+    // The mode before this one.
+    property string modeWas: ""
+    property string modeNow: ""
+    // Opening the right-click menu from the idle island, and closing it again: the glances keep to
+    // the island's bottom edge, so they go straight down as it grows to fit the menu while they fade
+    // out, and come back up with it.
+    readonly property bool menuShape: mode === "menu" || (mode === "idle" && modeWas === "menu" && height > barHeight + 0.5)
     onModeChanged: {
+        modeWas = modeNow
+        modeNow = mode
         if ((mode === "open" || mode === "peek") && player && player.updatePosition)
             player.updatePosition()
         // Whether the cover was on the pill just before the panel opened, for its flight in.
@@ -1016,237 +1091,284 @@ Item {
     // glances again only when that order changes, not as they come and go: a pill made again
     // would lose the pointer resting on it, and pointing at it would start over.
     Slide {
-        shown: island.mode === "idle" && !island.mini
+        objectName: "idleSlide"
+        shown: island.mode === "idle" && (!island.mini || island.timeMoving)
+        // To and from the ultra-compact layout its sides come out from behind the time, and go back
+        // behind it, in full view: no fading or sliding in. What goes along with the time stays
+        // within the island.
+        slides: !island.mini && !island.timeMoving && !island.menuShape
+        forced: island.mode === "idle" && island.timeMoving
+        drop: island.menuShape ? (island.height - island.barHeight) / 2 : 0
+        fadeOut: island.menuShape ? 260 : 90
+        clip: island.timeLocked
 
         // The left section, from the left end. Just after switching Activity, the desktops come after it.
-        Row {
-            id: leftRow
-            objectName: "glanceLeft"
-            height: island.chipHeight
-            anchors.left: parent.left
-            anchors.leftMargin: 12
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: island.px(7)
+        // While the time moves to or from the ultra-compact layout, each side stays at the island's
+        // edge but only shows on its own side of the time: it slides out from behind the time, and
+        // back in behind it, instead of across it.
+        TimeSide {
+            id: leftClip
+            objectName: "glanceLeftClip"
+            active: island.timeLocked && island.timeSection !== "left"
+            timeAt: "right"
+            width: active ? Math.max(0, island.timeEdgeLeft) : parent.width
+            height: parent.height
             Row {
-                id: leftSection
+                id: leftRow
+                objectName: "glanceLeft"
                 height: island.chipHeight
+                anchors.left: parent.left
+                anchors.leftMargin: 12
+                anchors.verticalCenter: parent.verticalCenter
                 spacing: island.px(7)
-                Repeater {
-                    model: island.placedGlances.left
-                    delegate: GlanceSlot {}
+                Row {
+                    id: leftSection
+                    height: island.chipHeight
+                    spacing: island.px(7)
+                    Repeater {
+                        model: island.placedGlances.left
+                        delegate: GlanceSlot {}
+                    }
                 }
-            }
-            Pager {
-                objectName: "flashPager"
-                names: "flashDesktopPill"
-                visible: island.showsActivityFlash && !!island.glance.showDesktops
+                Pager {
+                    objectName: "flashPager"
+                    names: "flashDesktopPill"
+                    visible: island.showsActivityFlash && !!island.glance.showDesktops
+                }
             }
         }
 
         // The middle: an override glance, or the center section. Kept in the middle of the screen,
         // or of the island, or as near as the two ends leave room for.
-        Row {
-            id: glanceRow
-            objectName: "glanceRow"
-            height: island.chipHeight
-            visible: island.glancesShown
-            anchors.verticalCenter: parent.verticalCenter
-            x: island.idleMiddleX + (island.middleWidth - width) / 2
-            spacing: island.px(7)
-            readonly property string kind: island.showsOverride ? island.glance.kind : ""
-            readonly property color tint: kind === "event" ? palette.accent : kind === "batteryLow" || kind === "deviceLow" ? "#ff6b6b"
-                                        : kind === "batteryCharging" ? "#4ade80" : palette.windowText
-
-            // The next task: tick the circle to mark it done.
-            Rectangle {
-                objectName: "glanceTodoCheck"
-                visible: parent.kind === "todo"
-                anchors.verticalCenter: parent.verticalCenter
-                width: island.chipHeight
-                height: island.chipHeight
-                radius: width / 2
-                color: todoCheckArea.containsMouse ? palette.accent : "transparent"
-                border.color: palette.accent
-                border.width: 1.5
-                Text {
-                    anchors.centerIn: parent
-                    visible: todoCheckArea.containsMouse
-                    text: "✓"
-                    color: "#ffffff"
-                    font.pixelSize: island.px(9)
-                }
-                MouseArea {
-                    id: todoCheckArea
-                    anchors.fill: parent
-                    anchors.margins: -6
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: island.todoDone(island.glance.id)
-                }
-            }
-            Kirigami.Icon {
-                roundToIconSize: false
-                objectName: "glanceIcon"
-                visible: parent.kind !== "" && parent.kind !== "todo" && parent.kind !== "volumes"
-                anchors.verticalCenter: parent.verticalCenter
-                width: island.chipHeight
-                height: island.chipHeight
-                source: parent.kind === "event" ? "view-calendar" : island.glance.icon || "battery-010"
-                color: parent.tint
-                isMask: true
-            }
-            PillText {
-                objectName: "glanceTitle"
-                visible: parent.kind !== "" && parent.kind !== "volumes"
-                width: Math.min(implicitWidth, island.idleBase - island.px(110) - (glanceJoin.wanted ? glanceJoin.width + parent.spacing : 0))
-                text: island.glance.title || ""
-                color: parent.kind === "batteryLow" || parent.kind === "deviceLow" ? "#ff8a8a" : palette.windowText
-                font.weight: Font.DemiBold
-                font.features: { "tnum": 1 }
-                elide: Text.ElideRight
-            }
-            PillText {
-                objectName: "glanceDetail"
-                visible: parent.kind !== "" && parent.kind !== "volumes"
-                text: island.glance.detail || ""
-                color: palette.placeholderText
-            }
-            Rectangle {
-                id: glanceJoin
-                objectName: "glanceJoin"
-                readonly property bool wanted: parent.kind === "event" && !!island.glance.link && island.glances.meetings !== false
-                visible: wanted
-                anchors.verticalCenter: parent.verticalCenter
-                width: joinText.implicitWidth + 20
-                height: island.chipHeight
-                radius: height / 2
-                color: joinArea.containsMouse ? Qt.lighter(palette.accent, 1.15) : palette.accent
-                PillText {
-                    id: joinText
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: "Join"
-                    color: "#ffffff"
-                    font.weight: Font.DemiBold
-                }
-                MouseArea {
-                    id: joinArea
-                    anchors.fill: parent
-                    anchors.margins: -4
-                    hoverEnabled: true
-                    onClicked: island.linkRequested(island.glance.link)
-                }
-            }
-            // The volume of each output with something playing, while there's more than one.
+        TimeSide {
+            id: centerClip
+            objectName: "glanceCenterClip"
+            active: island.timeLocked && island.timeSection !== "center"
+            timeAt: island.timeSection === "left" ? "left" : "right"
+            x: active && island.timeSection === "left" ? Math.min(parent.width, island.timeEdgeRight) : 0
+            width: !active ? parent.width : island.timeSection === "left" ? parent.width - x : Math.max(0, island.timeEdgeLeft)
+            height: parent.height
             Row {
-                objectName: "glanceVolumes"
-                visible: parent.kind === "volumes"
+                id: glanceRow
+                objectName: "glanceRow"
+                height: island.chipHeight
+                visible: island.glancesShown
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: Math.ceil(L.VOLUME_GAP * island.closedScale)
-                Repeater {
-                    model: island.volumeOutputs
-                    delegate: Item {
-                        id: outputVolume
-                        required property var modelData
-                        required property int index
-                        readonly property bool muted: !!modelData && modelData.muted
-                        objectName: "glanceVolume" + index
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: Math.ceil(L.VOLUME_WIDTH * island.closedScale)
-                        height: island.chipHeight
-                        Kirigami.Icon {
-                            roundToIconSize: false
-                            objectName: "volumeIcon"
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: island.chipHeight
-                            height: island.chipHeight
-                            source: outputVolume.muted ? "audio-volume-muted" : outputVolume.modelData && outputVolume.modelData.iconName || "audio-speakers"
-                            fallback: "audio-speakers"
-                            color: outputVolume.muted ? "#ff8a8a" : palette.windowText
-                            isMask: true
-                        }
-                        PillText {
-                            objectName: "volumeText"
-                            x: island.px(20)
-                            text: outputVolume.modelData ? Math.round(outputVolume.modelData.volume / 65536 * 100) + "%" : ""
-                            color: outputVolume.muted ? palette.placeholderText : palette.windowText
-                            font.weight: Font.DemiBold
-                            font.features: { "tnum": 1 }
-                        }
-                        // Two outputs can share an icon, so pointing at one names it.
-                        HoverHandler { id: volumeHover }
-                        QQC.ToolTip.visible: volumeHover.hovered && !!modelData
-                        QQC.ToolTip.text: modelData ? modelData.description : ""
-                        QQC.ToolTip.delay: 300
+                // With the time in it, it goes along with the moving time.
+                x: (island.timeLocked && island.timeSection === "center" ? island.flyerX - island.timeInRow.x
+                                                                         : island.idleMiddleX + (island.middleWidth - width) / 2) - centerClip.x
+                spacing: island.px(7)
+                readonly property string kind: island.showsOverride ? island.glance.kind : ""
+                readonly property color tint: kind === "event" ? palette.accent : kind === "batteryLow" || kind === "deviceLow" ? "#ff6b6b"
+                                            : kind === "batteryCharging" ? "#4ade80" : palette.windowText
+
+                // The next task: tick the circle to mark it done.
+                Rectangle {
+                    objectName: "glanceTodoCheck"
+                    visible: parent.kind === "todo"
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: island.chipHeight
+                    height: island.chipHeight
+                    radius: width / 2
+                    color: todoCheckArea.containsMouse ? palette.accent : "transparent"
+                    border.color: palette.accent
+                    border.width: 1.5
+                    Text {
+                        anchors.centerIn: parent
+                        visible: todoCheckArea.containsMouse
+                        text: "✓"
+                        color: "#ffffff"
+                        font.pixelSize: island.px(9)
+                    }
+                    MouseArea {
+                        id: todoCheckArea
+                        anchors.fill: parent
+                        anchors.margins: -6
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: island.todoDone(island.glance.id)
                     }
                 }
-            }
-            // Just after a switch of virtual desktop, without the pager among the glances: the desktops alone.
-            Pager {
-                objectName: "flashPagerMiddle"
-                names: "flashMiddleDesktopPill"
-                visible: island.showsDesktopSwitch
-            }
-            Row {
-                id: centerSection
-                objectName: "glanceCenter"
-                height: island.chipHeight
-                spacing: island.px(7)
-                Repeater {
-                    model: island.placedGlances.center
-                    delegate: GlanceSlot {}
+                Kirigami.Icon {
+                    roundToIconSize: false
+                    objectName: "glanceIcon"
+                    visible: parent.kind !== "" && parent.kind !== "todo" && parent.kind !== "volumes"
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: island.chipHeight
+                    height: island.chipHeight
+                    source: parent.kind === "event" ? "view-calendar" : island.glance.icon || "battery-010"
+                    color: parent.tint
+                    isMask: true
+                }
+                PillText {
+                    objectName: "glanceTitle"
+                    visible: parent.kind !== "" && parent.kind !== "volumes"
+                    width: Math.min(implicitWidth, island.idleBase - island.px(110) - (glanceJoin.wanted ? glanceJoin.width + parent.spacing : 0))
+                    text: island.glance.title || ""
+                    color: parent.kind === "batteryLow" || parent.kind === "deviceLow" ? "#ff8a8a" : palette.windowText
+                    font.weight: Font.DemiBold
+                    font.features: { "tnum": 1 }
+                    elide: Text.ElideRight
+                }
+                PillText {
+                    objectName: "glanceDetail"
+                    visible: parent.kind !== "" && parent.kind !== "volumes"
+                    text: island.glance.detail || ""
+                    color: palette.placeholderText
+                }
+                Rectangle {
+                    id: glanceJoin
+                    objectName: "glanceJoin"
+                    readonly property bool wanted: parent.kind === "event" && !!island.glance.link && island.glances.meetings !== false
+                    visible: wanted
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: joinText.implicitWidth + 20
+                    height: island.chipHeight
+                    radius: height / 2
+                    color: joinArea.containsMouse ? Qt.lighter(palette.accent, 1.15) : palette.accent
+                    PillText {
+                        id: joinText
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: "Join"
+                        color: "#ffffff"
+                        font.weight: Font.DemiBold
+                    }
+                    MouseArea {
+                        id: joinArea
+                        anchors.fill: parent
+                        anchors.margins: -4
+                        hoverEnabled: true
+                        onClicked: island.linkRequested(island.glance.link)
+                    }
+                }
+                // The volume of each output with something playing, while there's more than one.
+                Row {
+                    objectName: "glanceVolumes"
+                    visible: parent.kind === "volumes"
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Math.ceil(L.VOLUME_GAP * island.closedScale)
+                    Repeater {
+                        model: island.volumeOutputs
+                        delegate: Item {
+                            id: outputVolume
+                            required property var modelData
+                            required property int index
+                            readonly property bool muted: !!modelData && modelData.muted
+                            objectName: "glanceVolume" + index
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Math.ceil(L.VOLUME_WIDTH * island.closedScale)
+                            height: island.chipHeight
+                            Kirigami.Icon {
+                                roundToIconSize: false
+                                objectName: "volumeIcon"
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: island.chipHeight
+                                height: island.chipHeight
+                                source: outputVolume.muted ? "audio-volume-muted" : outputVolume.modelData && outputVolume.modelData.iconName || "audio-speakers"
+                                fallback: "audio-speakers"
+                                color: outputVolume.muted ? "#ff8a8a" : palette.windowText
+                                isMask: true
+                            }
+                            PillText {
+                                objectName: "volumeText"
+                                x: island.px(20)
+                                text: outputVolume.modelData ? Math.round(outputVolume.modelData.volume / 65536 * 100) + "%" : ""
+                                color: outputVolume.muted ? palette.placeholderText : palette.windowText
+                                font.weight: Font.DemiBold
+                                font.features: { "tnum": 1 }
+                            }
+                            // Two outputs can share an icon, so pointing at one names it.
+                            HoverHandler { id: volumeHover }
+                            QQC.ToolTip.visible: volumeHover.hovered && !!modelData
+                            QQC.ToolTip.text: modelData ? modelData.description : ""
+                            QQC.ToolTip.delay: 300
+                        }
+                    }
+                }
+                // Just after a switch of virtual desktop, without the pager among the glances: the desktops alone.
+                Pager {
+                    objectName: "flashPagerMiddle"
+                    names: "flashMiddleDesktopPill"
+                    visible: island.showsDesktopSwitch
+                }
+                Row {
+                    id: centerSection
+                    objectName: "glanceCenter"
+                    height: island.chipHeight
+                    spacing: island.px(7)
+                    Repeater {
+                        model: island.placedGlances.center
+                        delegate: GlanceSlot {}
+                    }
                 }
             }
         }
 
         // The right section, from the right end, left of the chips. Just after switching
         // Activity, the new one comes before it.
-        Row {
-            id: rightRow
-            objectName: "glanceRight"
-            height: island.chipHeight
-            anchors.right: parent.right
-            anchors.rightMargin: 12 + island.chipsWidth
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: island.px(7)
+        TimeSide {
+            id: rightClip
+            objectName: "glanceRightClip"
+            active: island.timeLocked && island.timeSection !== "right"
+            timeAt: "left"
+            x: active ? Math.min(parent.width, island.timeEdgeRight) : 0
+            width: parent.width - x
+            height: parent.height
             Row {
-                objectName: "flashActivity"
-                visible: island.showsActivityFlash
+                id: rightRow
+                objectName: "glanceRight"
                 height: island.chipHeight
+                anchors.right: parent.right
+                anchors.rightMargin: 12 + island.chipsWidth
+                anchors.verticalCenter: parent.verticalCenter
                 spacing: island.px(7)
-                Kirigami.Icon {
-                    roundToIconSize: false
-                    objectName: "flashActivityIcon"
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: island.chipHeight
+                Item {
+                    objectName: "flashActivity"
+                    visible: island.showsActivityFlash
                     height: island.chipHeight
-                    source: island.kdeActivity.icon || "activities"
-                    fallback: "activities"
-                    color: palette.windowText
-                }
-                PillText {
-                    objectName: "flashActivityName"
-                    width: island.activityNameWidth
-                    text: island.glance.title || ""
-                    textFormat: Text.PlainText
-                    color: palette.windowText
-                    font.weight: Font.DemiBold
-                    elide: Text.ElideRight
-                    MouseArea {
-                        anchors.fill: parent
-                        anchors.margins: -8
-                        anchors.leftMargin: -island.px(27)
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: island.activitySwitcherRequested()
+                    // As wide for every Activity (the longest name's room), with the icon and name at
+                    // its right end: what a shorter name leaves over is on their left.
+                    width: island.chipHeight + island.px(7) + island.activityFlashNameWidth
+                    Row {
+                        anchors.right: parent.right
+                        height: parent.height
+                        spacing: island.px(7)
+                        Kirigami.Icon {
+                            roundToIconSize: false
+                            objectName: "flashActivityIcon"
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: island.chipHeight
+                            height: island.chipHeight
+                            source: island.kdeActivity.icon || "activities"
+                            fallback: "activities"
+                            color: palette.windowText
+                        }
+                        PillText {
+                            objectName: "flashActivityName"
+                            width: Math.min(Math.ceil(implicitWidth) + 2, island.activityFlashNameWidth)
+                            text: island.glance.title || ""
+                            textFormat: Text.PlainText
+                            color: palette.windowText
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                            MouseArea {
+                                anchors.fill: parent
+                                anchors.margins: -8
+                                anchors.leftMargin: -island.px(27)
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: island.activitySwitcherRequested()
+                            }
+                        }
                     }
                 }
-            }
-            Row {
-                id: rightSection
-                height: island.chipHeight
-                spacing: island.px(7)
-                Repeater {
-                    model: island.placedGlances.right
-                    delegate: GlanceSlot {}
+                Row {
+                    id: rightSection
+                    height: island.chipHeight
+                    spacing: island.px(7)
+                    Repeater {
+                        model: island.placedGlances.right
+                        delegate: GlanceSlot {}
+                    }
                 }
             }
         }
@@ -1338,8 +1460,8 @@ Item {
                         color: palette.windowText
                         font.weight: Font.DemiBold
                         font.features: { "tnum": 1 }
-                        // The moving time stands in for it on its way here.
-                        opacity: island.timeMoving ? 0 : 1
+                        // The moving time stands in for it on its way, and the small layout's after.
+                        opacity: island.timeLocked ? 0 : 1
                         Component.onCompleted: island.idleTime = glanceTimeText
                         Component.onDestruction: if (island.idleTime === glanceTimeText) island.idleTime = null
                     }
@@ -1673,6 +1795,61 @@ Item {
 
     // One glance (L.GLANCES). It shows while it has something to (shownGlances), with a thin line
     // before it when the glance to its left needs one (L.glanceDivider).
+    // One side of the time while it moves to or from the ultra-compact layout: what's in it shows
+    // only up to the time, on its timeAt side, and fades out on the way there, faster and faster
+    // the nearer it gets. A real fade, so a see-through, blurred island shows behind it as ever.
+    component TimeSide: Item {
+        id: side
+        property bool active: false
+        property string timeAt: "right"
+        default property alias content: inner.data
+        clip: active
+        Item {
+            id: inner
+            anchors.fill: parent
+            // The fade is drawn on the GPU; drawn in software, it's a plain cut at the time.
+            layer.enabled: side.active && GraphicsInfo.api !== GraphicsInfo.Software
+            layer.effect: MultiEffect {
+                maskEnabled: true
+                maskSource: fadeMask
+                // A soft mask: the gradient below fades rather than cuts.
+                maskThresholdMin: 0.5
+                maskSpreadAtMin: 1.0
+            }
+        }
+        Item {
+            id: fadeMask
+            anchors.fill: parent
+            visible: false
+            layer.enabled: true
+            readonly property real feather: Math.min(width, island.px(18))
+            // How much shows at a point from the feather's outer end (0) to the time (1).
+            function shows(p) { return Qt.rgba(1, 1, 1, 1 - p * p) }
+            Rectangle {
+                x: side.timeAt === "right" ? 0 : fadeMask.feather
+                width: fadeMask.width - fadeMask.feather
+                height: fadeMask.height
+                color: "white"
+            }
+            Rectangle {
+                id: featherRect
+                x: side.timeAt === "right" ? fadeMask.width - width : 0
+                width: fadeMask.feather
+                height: fadeMask.height
+                // Gradient positions run left to right.
+                function at(p) { return side.timeAt === "right" ? p : 1 - p }
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: featherRect.at(0); color: fadeMask.shows(0) }
+                    GradientStop { position: featherRect.at(0.4); color: fadeMask.shows(0.4) }
+                    GradientStop { position: featherRect.at(0.65); color: fadeMask.shows(0.65) }
+                    GradientStop { position: featherRect.at(0.85); color: fadeMask.shows(0.85) }
+                    GradientStop { position: featherRect.at(1); color: fadeMask.shows(1) }
+                }
+            }
+        }
+    }
+
     component Glance: Row {
         id: glanceBox
         property string key
@@ -2184,14 +2361,17 @@ Item {
         }
     }
 
-    // The time on its way from the ultra-compact layout to the idle island (timeMove).
+    // The time on its way from the ultra-compact layout to the idle island (timeMove). In the
+    // island's parent, so the island moving as it grows doesn't move it too.
     Text {
         id: timeFlyer
         objectName: "timeFlyer"
+        parent: island.parent
         visible: island.timeMoving
-        z: 5
+        z: island.z + 1
         text: island.glance.time || island.miniClock
-        color: palette.windowText
+        // The island's own colour: in its parent, it would take the window's.
+        color: island.palette.windowText
         font.pointSize: island.textPoints
         font.weight: Font.DemiBold
         font.features: { "tnum": 1 }
@@ -2201,28 +2381,56 @@ Item {
     Slide {
         objectName: "miniSlide"
         shown: island.mini
+        slides: false
         Row {
             id: miniRow
             anchors.horizontalCenter: parent.horizontalCenter
             y: island.miniPad.top
             height: island.chipHeight
             spacing: island.px(5)
+            // The time, or an animation in its place, a little wider to have room to show. The time
+            // still has its place in the middle of it: the moving time comes from there, and goes there.
             Item {
-                width: miniTime.implicitWidth
+                objectName: "miniSlot"
+                width: island.miniAnimated ? Math.max(miniTime.implicitWidth, Math.round(island.chipHeight * 2.5)) : miniTime.implicitWidth
                 height: parent.height
                 PillText {
                     id: miniTime
                     objectName: "miniTime"
+                    x: (parent.width - implicitWidth) / 2
                     text: island.miniClock
                     color: palette.windowText
                     font.weight: Font.DemiBold
                     font.features: { "tnum": 1 }
+                    opacity: island.timeMoving || island.miniAnimated ? 0 : 1
+                }
+                // It plays whenever it shows: the pointer never rests on the small island.
+                IdleArt {
+                    objectName: "miniArt"
+                    anchors.fill: parent
+                    visible: island.miniAnimated && island.miniShows.startsWith("builtin:")
+                    name: visible ? island.miniShows.slice(8) : ""
+                    playing: visible && island.mini && !island.userIdle
                     opacity: island.timeMoving ? 0 : 1
+                    Behavior on opacity { NumberAnimation { duration: 150 } }
+                }
+                AnimatedImage {
+                    objectName: "miniAnimation"
+                    anchors.fill: parent
+                    visible: island.miniAnimated && !island.miniShows.startsWith("builtin:")
+                    fillMode: Image.PreserveAspectFit
+                    source: visible ? island.miniShows : ""
+                    playing: visible && island.mini && !island.userIdle
+                    asynchronous: true
+                    opacity: island.timeMoving ? 0 : 1
+                    Behavior on opacity { NumberAnimation { duration: 150 } }
                 }
             }
             Rectangle {
                 objectName: "miniMic"
                 visible: island.micApps.length > 0
+                // Hidden until the time is in, but keeping their room: that's where the time lands.
+                opacity: island.timeMoving ? 0 : 1
                 anchors.verticalCenter: parent.verticalCenter
                 width: island.fit(7)
                 height: width
@@ -2232,6 +2440,7 @@ Item {
             Rectangle {
                 objectName: "miniCamera"
                 visible: island.cameraApps.length > 0
+                opacity: island.timeMoving ? 0 : 1
                 anchors.verticalCenter: parent.verticalCenter
                 width: island.fit(7)
                 height: width
@@ -2287,58 +2496,67 @@ Item {
         }
     }
 
-    // Mic and camera dots, plus the shelf count; they sit at the right end of the closed pill.
-    Row {
-        id: indicators
-        objectName: "indicators"
-        visible: island.showIndicators && (island.mode === "idle" || island.mode === "compact") && !island.mini
-        anchors.right: parent.right
-        anchors.rightMargin: 12
-        anchors.verticalCenter: parent.verticalCenter
-        spacing: 6
-        HoverHandler { id: indicatorHover }
-        QQC.ToolTip.visible: indicatorHover.hovered && L.privacyText(island.micApps, island.cameraApps) !== ""
-        QQC.ToolTip.text: L.privacyText(island.micApps, island.cameraApps)
-        QQC.ToolTip.delay: 300
-
+    // Mic and camera dots, plus the shelf count; they sit at the right end of the closed pill. Like
+    // the right section, they come out from behind the moving time.
+    TimeSide {
+        id: indicatorsClip
+        active: island.timeLocked
+        timeAt: "left"
+        x: active ? Math.min(island.width, island.timeEdgeRight) : 0
+        width: island.width - x
+        height: island.height
         Row {
-            visible: island.shelf.length > 0
-            height: island.chipHeight
+            id: indicators
+            objectName: "indicators"
+            visible: island.showIndicators && (island.mode === "idle" || island.mode === "compact") && (!island.mini || island.timeMoving)
+            anchors.right: parent.right
+            anchors.rightMargin: 12
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 3
-            Kirigami.Icon {
-                roundToIconSize: false
+            spacing: 6
+            HoverHandler { id: indicatorHover }
+            QQC.ToolTip.visible: indicatorHover.hovered && L.privacyText(island.micApps, island.cameraApps) !== ""
+            QQC.ToolTip.text: L.privacyText(island.micApps, island.cameraApps)
+            QQC.ToolTip.delay: 300
+
+            Row {
+                visible: island.shelf.length > 0
+                height: island.chipHeight
                 anchors.verticalCenter: parent.verticalCenter
-                width: island.chipHeight
+                spacing: 3
+                Kirigami.Icon {
+                    roundToIconSize: false
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: island.chipHeight
+                    height: width
+                    source: "folder-download-symbolic"
+                    color: palette.placeholderText
+                    isMask: true
+                }
+                PillText {
+                    objectName: "shelfCount"
+                    text: island.shelf.length
+                    color: palette.placeholderText
+                    font.features: { "tnum": 1 }
+                }
+            }
+            Rectangle {
+                objectName: "micDot"
+                visible: island.micApps.length > 0
+                anchors.verticalCenter: parent.verticalCenter
+                width: island.fit(7)
                 height: width
-                source: "folder-download-symbolic"
-                color: palette.placeholderText
-                isMask: true
+                radius: width / 2
+                color: "#ff9f0a"
             }
-            PillText {
-                objectName: "shelfCount"
-                text: island.shelf.length
-                color: palette.placeholderText
-                font.features: { "tnum": 1 }
+            Rectangle {
+                objectName: "cameraDot"
+                visible: island.cameraApps.length > 0
+                anchors.verticalCenter: parent.verticalCenter
+                width: island.fit(7)
+                height: width
+                radius: width / 2
+                color: "#30d158"
             }
-        }
-        Rectangle {
-            objectName: "micDot"
-            visible: island.micApps.length > 0
-            anchors.verticalCenter: parent.verticalCenter
-            width: island.fit(7)
-            height: width
-            radius: width / 2
-            color: "#ff9f0a"
-        }
-        Rectangle {
-            objectName: "cameraDot"
-            visible: island.cameraApps.length > 0
-            anchors.verticalCenter: parent.verticalCenter
-            width: island.fit(7)
-            height: width
-            radius: width / 2
-            color: "#30d158"
         }
     }
 

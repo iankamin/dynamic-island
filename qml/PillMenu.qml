@@ -46,6 +46,9 @@ Slide {
     }
 
     shown: island.mode === "menu"
+    // The rows fade in themselves, one after another from the top.
+    forced: island.mode === "menu"
+    slides: false
     Column {
         objectName: "pillMenu"
         anchors.fill: parent
@@ -56,8 +59,22 @@ Slide {
             delegate: Item {
                 id: entry
                 required property var modelData
+                required property int index
                 width: parent.width
                 height: 32
+                // From the top down, as the island grows down to fit them, each coming down a little.
+                opacity: 0
+                transform: Translate { id: entryDrop; y: -6 }
+                ParallelAnimation {
+                    running: true
+                    SequentialAnimation {
+                        PauseAnimation { duration: 60 + entry.index * 40 }
+                        ParallelAnimation {
+                            NumberAnimation { target: entry; property: "opacity"; to: 1; duration: 160; easing.type: Easing.OutCubic }
+                            NumberAnimation { target: entryDrop; property: "y"; to: 0; duration: 160; easing.type: Easing.OutCubic }
+                        }
+                    }
+                }
                 MenuRow {
                     visible: !entry.modelData.minutes
                     objectName: "menu-" + entry.modelData.key

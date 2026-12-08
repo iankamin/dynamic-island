@@ -512,8 +512,16 @@ TestCase {
         compare(find("miniWhenHidden").enabled, true)
         mouseClick(find("miniWhenHidden"))
         compare(prefs.behaviour.miniWhenHidden, true)
+        // What it shows: the time, or an animation.
+        compare(find("miniShows").enabled, true)
+        compare(find("miniShows").currentValue, "time")
+        find("miniShows").currentIndex = 4
+        find("miniShows").activated(4)
+        compare(prefs.behaviour.miniShows, "builtin:cat")
+        prefs.behaviour.miniShows = "time"
         mouseClick(find("miniWhenHidden"))
         compare(prefs.behaviour.miniWhenHidden, false)
+        compare(find("miniShows").enabled, false)
         mouseClick(find("dodgeWindows"))
         compare(prefs.behaviour.dodgeWindows, false)
         compare(find("miniWhenHidden").enabled, false)

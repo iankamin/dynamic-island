@@ -51,10 +51,13 @@ public Q_SLOTS:
     QString CurrentActivity() { return current; }
     QString ActivityName(const QString &id) { return names.value(id); }
     QString ActivityIcon(const QString &id) { return id == QLatin1String("1") ? QStringLiteral("input-gaming") : QString(); }
+    QStringList ListActivities() { return names.keys(); }
 
 Q_SIGNALS:
     void CurrentActivityChanged(const QString &id);
     void ActivityNameChanged(const QString &id, const QString &name);
+    void ActivityAdded(const QString &id);
+    void ActivityRemoved(const QString &id);
 };
 
 class FakeShell : public QDBusAbstractAdaptor
@@ -200,8 +203,19 @@ private Q_SLOTS:
         Q_EMIT manager->ActivityNameChanged(QStringLiteral("2"), QStringLiteral("Office"));
         QTRY_COMPARE(value("name"), QStringLiteral("Office"));
 
+        // Every one's name, as they come, go and are renamed.
+        QTRY_COMPARE(watcher.names(), (QStringList{QStringLiteral("Gaming"), QStringLiteral("Office")}));
+        manager->names[QStringLiteral("3")] = QStringLiteral("A long name for studying");
+        Q_EMIT manager->ActivityAdded(QStringLiteral("3"));
+        QTRY_COMPARE(watcher.names().size(), 3);
+        QCOMPARE(watcher.names().first(), QStringLiteral("A long name for studying"));
+        manager->names.remove(QStringLiteral("1"));
+        Q_EMIT manager->ActivityRemoved(QStringLiteral("1"));
+        QTRY_COMPARE(watcher.names(), (QStringList{QStringLiteral("A long name for studying"), QStringLiteral("Office")}));
+
         watcher.setEnabled(false);
         QVERIFY(watcher.activity().isEmpty());
+        QVERIFY(watcher.names().isEmpty());
     }
 };
 

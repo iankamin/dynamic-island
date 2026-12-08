@@ -1306,10 +1306,51 @@ QQC.ApplicationWindow {
                         checked: win.prefs.behaviour.miniWhenHidden
                         onToggled: win.prefs.behaviour.miniWhenHidden = checked
                     }
+                    Field {
+                        Layout.leftMargin: Kirigami.Units.gridUnit * 2
+                        label: "In it, show"
+                        enabled: win.prefs.behaviour.dodgeWindows && win.prefs.behaviour.miniWhenHidden
+                        QQC.ComboBox {
+                            id: miniPicker
+                            objectName: "miniShows"
+                            readonly property string current: win.prefs.behaviour.miniShows || "time"
+                            textRole: "label"
+                            valueRole: "key"
+                            model: [
+                                { key: "time", label: "The time" },
+                                { key: "builtin:aurora", label: "Aurora" },
+                                { key: "builtin:wave", label: "Wave" },
+                                { key: "builtin:fireflies", label: "Fireflies" },
+                                { key: "builtin:cat", label: "Cat" },
+                                { key: "file", label: "My own GIF or WebP…" }
+                            ]
+                            currentIndex: current === "time" || current.startsWith("builtin:") ? Math.max(0, indexOfValue(current)) : 5
+                            onActivated: {
+                                if (currentValue === "file")
+                                    miniAnimationDialog.open()
+                                else
+                                    win.prefs.behaviour.miniShows = currentValue
+                            }
+                        }
+                        QQC.Label {
+                            visible: miniPicker.currentIndex === 5
+                            Layout.maximumWidth: 240
+                            elide: Text.ElideMiddle
+                            text: decodeURIComponent(miniPicker.current.split("/").pop())
+                        }
+                        FileDialog {
+                            id: miniAnimationDialog
+                            title: "Choose an animation for the small island"
+                            nameFilters: ["Animations (*.gif *.webp)"]
+                            onAccepted: win.prefs.behaviour.miniShows = selectedFile.toString()
+                            onRejected: miniPicker.currentIndex = Qt.binding(() => miniPicker.current === "time" || miniPicker.current.startsWith("builtin:")
+                                                                                   ? Math.max(0, miniPicker.indexOfValue(miniPicker.current)) : 5)
+                        }
+                    }
                     Hint {
                         Layout.leftMargin: Kirigami.Units.gridUnit
                         enabled: win.prefs.behaviour.dodgeWindows
-                        text: "The island shrinks to just the time, and the mic and camera dots while they're in use. Pointing at it fades it away, so you can click what's behind it; waiting at the edge above it grows it back into the island. It doesn't show over full-screen apps."
+                        text: "The island shrinks to just the time, or an animation, and the mic and camera dots while they're in use. Pointing at it fades it away, so you can click what's behind it; waiting at the edge above it grows it back into the island. It doesn't show over full-screen apps."
                     }
                     QQC.CheckBox {
                         objectName: "fullScreenEdge"

@@ -11,7 +11,7 @@ QtObject {
         style: { look: "notch", accent: "#0a84ff", coverTint: true, liveBars: true, theme: "dark", translucent: false, color: "", opacity: -1 },
         shape: { height: 32, idleWidth: 180, compactWidth: 260, radius: 12, ears: 8 },
         behaviour: { activityPills: true, cycleSeconds: 6, swipeHoldSeconds: 15, pausedMinutes: 5, openOnHover: false, coverLookup: true, lyrics: true, pillLyrics: true, lyricSourcesOff: [],
-                     closeOnFocusLost: false, plasmaClipboard: true, idleScroll: true, dodgeWindows: false, miniWhenHidden: false, fullScreenEdge: false, revealDelay: 300, terminal: "" },
+                     closeOnFocusLost: false, plasmaClipboard: true, idleScroll: true, dodgeWindows: false, miniWhenHidden: false, miniShows: "time", fullScreenEdge: false, revealDelay: 300, terminal: "" },
         weather: { city: "", latitude: 0, longitude: 0, fahrenheit: false },
         quickButtons: { hidden: [], order: "" },
         panel: { time: true, date: true, pages: "", pagesOff: ["updates"] },
@@ -70,6 +70,8 @@ QtObject {
         property bool dodgeWindows: prefs.defaults.behaviour.dodgeWindows
         // While it's hidden behind a window, show a small island with the time and the mic and camera dots.
         property bool miniWhenHidden: prefs.defaults.behaviour.miniWhenHidden
+        // What it shows: "time", or an animation as for the idle island ("builtin:cat", or a file URL).
+        property string miniShows: prefs.defaults.behaviour.miniShows
         // Over a full-screen app, waiting at the edge above it brings it out too.
         property bool fullScreenEdge: prefs.defaults.behaviour.fullScreenEdge
         property int revealDelay: prefs.defaults.behaviour.revealDelay

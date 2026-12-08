@@ -1141,6 +1141,39 @@ Item {
             tryVerify(() => island.glance.kind === "batteryLow", 3000)
         }
 
+        function test_activity_flash_is_as_wide_for_every_activity() {
+            const { island } = make(null)
+            island.activityFlashTime = 1500
+            island.glances = ({ time: true, activityChange: true })
+            island.desktops = desks(1)
+            island.activityNames = ["Art", "Gaming station", "Work"]
+            island.kdeActivity = ({ id: "1", name: "Work", icon: "" })
+            const flash = findChild(island, "flashActivity"), name = findChild(island, "flashActivityName")
+            const icon = findChild(island, "flashActivityIcon")
+            // A short name gets the room of the longest one, with the icon and name at its right end.
+            island.kdeActivity = ({ id: "2", name: "Art", icon: "" })
+            tryCompare(flash, "visible", true)
+            settle(island)
+            const first = { island: island.width, flash: flash.width }
+            verify(Math.abs(name.mapToItem(flash, name.width, 0).x - flash.width) <= 0.5, "the name ends at the right")
+            verify(icon.mapToItem(flash, 0, 0).x > 20, "the room left over is on the left")
+            tryVerify(() => island.glance.kind === "clock", 3000)
+            // The long one: the same size.
+            island.kdeActivity = ({ id: "3", name: "Gaming station", icon: "" })
+            tryCompare(flash, "visible", true)
+            settle(island)
+            compare(flash.width, first.flash)
+            compare(island.width, first.island)
+            verify(name.width >= name.implicitWidth, name.width + " vs " + name.implicitWidth)
+            verify(Math.abs(name.mapToItem(flash, name.width, 0).x - flash.width) <= 0.5)
+            tryVerify(() => island.glance.kind === "clock", 3000)
+            // Without the list, as wide as its own name.
+            island.activityNames = []
+            island.kdeActivity = ({ id: "2", name: "Art", icon: "" })
+            tryCompare(flash, "visible", true)
+            verify(flash.width < first.flash, flash.width + " vs " + first.flash)
+        }
+
         function test_turn_dots_stay_below_the_title() {
             const { island } = make({ track: "gypq" }, true)
             for (const h of [24, 29, 32, 48]) {
@@ -2118,6 +2151,47 @@ Item {
             compare(island.open, false)
         }
 
+        function test_menu_glances_go_down_and_options_fade_in_from_the_top() {
+            const { island } = make(null)
+            island.glances = ({ time: true })
+            settle(island)
+            const idle = findChild(island, "idleSlide"), shift = idle.transform[0]
+            compare(shift.y, 0)
+            mouseMove(island, 10, 10)
+            mouseClick(island, 10, 10, Qt.RightButton)
+            compare(island.mode, "menu")
+            const rows = island.menuRows.map(r => findChild(island, "menu-" + r.key).parent)
+            // The glances keep to the bottom edge as the island grows: straight down, not sideways,
+            // fading out as they go.
+            let seen = false
+            const t0 = Date.now()
+            while (Date.now() - t0 < 400) {
+                waitForRendering(island, 20)
+                compare(shift.x, 0)
+                compare(shift.y, (island.height - island.barHeight) / 2)
+                if (idle.opacity > 0 && idle.opacity < 1 && shift.y > 10)
+                    seen = true
+                // The options come in from the top: none ahead of the one above it.
+                for (let i = 1; i < rows.length; ++i)
+                    verify(rows[i].opacity <= rows[i - 1].opacity + 0.001, "row " + i + " ahead of row " + (i - 1))
+            }
+            verify(seen, "the glances were seen on their way down")
+            tryCompare(island, "height", 16 + 3 * 36)
+            for (const row of rows)
+                tryCompare(row, "opacity", 1)
+            compare(idle.opacity, 0)
+            // Closing it, they come back up with the bottom edge.
+            mouseClick(island, island.width / 2, island.height - 3)
+            compare(island.mode, "idle")
+            waitForRendering(island, 50)
+            verify(island.menuShape)
+            compare(shift.y, (island.height - island.barHeight) / 2)
+            tryCompare(island, "height", island.barHeight)
+            compare(island.menuShape, false)
+            compare(shift.y, 0)
+            tryCompare(idle, "opacity", 1)
+        }
+
         function test_menu_timer_row_is_centered() {
             const { island } = make(null)
             mouseMove(island, 10, 10)
@@ -2446,8 +2520,11 @@ Item {
 
         function test_time_moves_from_the_mini_island_to_its_idle_place() {
             const { island } = make(null)
+            // Centred, as Main.qml has it.
+            island.anchors.horizontalCenter = stage.horizontalCenter
             island.battery = 60
-            island.glances = ({ time: true, battery: true, weather: false })
+            island.glances = ({ time: true, battery: true, weather: false, desktops: true })
+            island.desktops = desks(1)
             island.dodge = true
             island.miniWhenHidden = true
             island.windowsBehind = bigWindow
@@ -2462,31 +2539,157 @@ Item {
             verify(flyer.visible)
             compare(idleTime.opacity, 0)
             compare(miniTime.opacity, 0)
-            const start = flyer.x + flyer.width / 2
-            verify(Math.abs(start - island.width / 2) <= 2, start + " vs " + island.width / 2)
-            const xs = []
-            tryVerify(() => { xs.push(flyer.x); return !island.timeMoving }, 1000)
+            // It starts where the small island's time was, in the middle.
+            const start = flyer.mapToItem(stage, flyer.width / 2, 0).x
+            verify(Math.abs(start - stage.width / 2) <= 2, start + " vs " + stage.width / 2)
+            const path = []
+            tryVerify(() => { path.push(flyer.mapToItem(stage, 0, 0)); return !island.timeMoving }, 1000)
             compare(flyer.visible, false)
             compare(idleTime.opacity, 1)
-            // It went the whole way, a step at a time.
-            const end = idleTime.mapToItem(island, 0, 0)
-            verify(xs.length > 3, xs.length)
-            verify(Math.abs(xs[xs.length - 2] - end.x) <= 3, xs[xs.length - 2] + " vs " + end.x)
+            // In one smooth line, never turning back as the island springs past its size, onto the idle time.
+            const end = idleTime.mapToItem(stage, 0, 0)
+            verify(path.length > 3, path.length)
+            const dx = Math.sign(end.x - path[0].x), dy = Math.sign(end.y - path[0].y)
+            for (let i = 1; i < path.length; ++i) {
+                verify((path[i].x - path[i - 1].x) * dx >= -0.05, "x turned back at " + i + ": " + path.map(p => p.x.toFixed(1)))
+                verify((path[i].y - path[i - 1].y) * dy >= -0.05, "y turned back at " + i + ": " + path.map(p => p.y.toFixed(1)))
+            }
+            const last = path[path.length - 2]
+            verify(Math.abs(last.x - end.x) <= 0.5 && Math.abs(last.y - end.y) <= 0.5, last + " vs " + end)
             // Without the time among the glances it just fades, as before.
             island.glances = ({ battery: true })
             island.windowsBehind = bigWindow
             tryCompare(island, "mini", true)
             island.windowsBehind = []
             compare(island.timeMoving, false)
-            // Shrinking back stops it on the way.
+            // Turning back on the way, it goes back from where it is, and lands in the small island.
             island.glances = ({ time: true, battery: true })
             island.windowsBehind = bigWindow
             tryCompare(island, "mini", true)
+            tryVerify(() => !island.timeMoving, 1000)
             island.windowsBehind = []
             verify(island.timeMoving)
+            wait(100)
+            const turned = flyer.mapToItem(stage, 0, 0)
             island.windowsBehind = bigWindow
-            compare(island.timeMoving, false)
+            verify(island.timeMoving)
+            const back = flyer.mapToItem(stage, 0, 0)
+            verify(Math.abs(back.x - turned.x) <= 0.5 && Math.abs(back.y - turned.y) <= 0.5, back + " vs " + turned)
+            tryVerify(() => !island.timeMoving, 1000)
             compare(miniTime.opacity, 1)
+        }
+
+        function test_sides_come_out_from_behind_the_moving_time_and_go_back() {
+            const { island } = make(null)
+            island.anchors.horizontalCenter = stage.horizontalCenter
+            // The desktops on the left, the time alone in the middle, updates and the rest on the right.
+            island.glanceLayout = L.glanceLayout('{"left":["activity","desktops"],"center":["time","weather"],"right":["updates","music","timer","jobs","battery","notifications"]}')
+            island.glances = ({ time: true, desktops: true, updates: true })
+            island.updates = 4
+            island.desktops = [1, 2, 3, 4].map(n => ({ id: "d" + n, number: n, name: "Desktop " + n, current: n === 2 }))
+            island.micApps = ["Discord"]
+            island.dodge = true
+            island.miniWhenHidden = true
+            island.windowsBehind = bigWindow
+            tryCompare(island, "height", island.sizes.mini.h)
+            settle(island)
+            const flyer = findChild(island, "timeFlyer"), miniTime = findChild(island, "miniTime"), idle = findChild(island, "idleSlide")
+            const left = findChild(island, "glanceLeft"), right = findChild(island, "glanceRight"), dots = findChild(island, "indicators")
+            const clips = ["glanceLeftClip", "glanceRightClip"].map(n => findChild(island, n))
+            // Each side, pinned to its edge, shows only on its own side of the time; and the idle island in full.
+            function check(tag) {
+                const t = flyer.mapToItem(stage, 0, 0).x
+                const leftEnd = Math.min(left.mapToItem(stage, left.width, 0).x, clips[0].mapToItem(stage, clips[0].width, 0).x)
+                const rightStart = Math.max(right.mapToItem(stage, 0, 0).x, clips[1].mapToItem(stage, 0, 0).x)
+                const dotsStart = Math.max(dots.mapToItem(stage, 0, 0).x, dots.parent.mapToItem(stage, 0, 0).x)
+                verify(leftEnd <= t + 0.5, tag + ": the left side reaches " + leftEnd + ", past the time at " + t)
+                verify(rightStart >= t + flyer.width - 0.5, tag + ": the right side starts at " + rightStart + ", before the time ends at " + (t + flyer.width))
+                verify(dotsStart >= t + flyer.width - 0.5, tag + ": the dots start at " + dotsStart)
+                compare(left.mapToItem(island, 0, 0).x, 12, tag + ": the left side is pinned to its edge")
+                compare(idle.opacity, 1, tag + ": the idle island shows in full")
+                // Each side fades out on the way to the time: the side next to it.
+                verify(clips[0].active && clips[1].active, tag + ": both sides keep to their side")
+                compare(clips[0].timeAt, "right")
+                compare(clips[1].timeAt, "left")
+            }
+            function follow(tag) {
+                const path = []
+                const t0 = Date.now()
+                while (island.timeMoving && Date.now() - t0 < 1500) {
+                    check(tag)
+                    path.push(flyer.mapToItem(stage, 0, 0))
+                    waitForRendering(stage, 20)
+                }
+                verify(!island.timeMoving, tag + " never ended")
+                return path
+            }
+            island.windowsBehind = []
+            verify(island.timeMoving)
+            verify(follow("growing").length > 3)
+            // Once it's there, the sides are free again.
+            compare(clips[0].clip, false)
+            compare(clips[0].width, island.width)
+            compare(findChild(island, "glanceTime").opacity, 1)
+            settle(island)
+            // Back into the small island: the time moves to its place there, the sides going behind it.
+            const from = findChild(island, "glanceTime").mapToItem(stage, 0, 0)
+            island.windowsBehind = bigWindow
+            verify(island.timeMoving)
+            verify(island.timeShrinking)
+            const path = follow("shrinking")
+            verify(path.length > 3)
+            verify(Math.abs(path[0].x - from.x) <= 1, path[0] + " vs " + from)
+            const to = miniTime.mapToItem(stage, 0, 0), last = path[path.length - 1]
+            verify(Math.abs(last.x - to.x) <= 0.5 && Math.abs(last.y - to.y) <= 0.5, last + " vs " + to)
+            for (let i = 1; i < path.length; ++i)
+                verify((path[i].x - path[i - 1].x) * Math.sign(to.x - from.x) >= -0.05, "turned back at " + i)
+            compare(miniTime.opacity, 1)
+            compare(findChild(island, "miniMic").opacity, 1)
+            compare(flyer.visible, false)
+        }
+
+        function test_mini_island_can_show_an_animation() {
+            const { island } = make(null)
+            island.anchors.horizontalCenter = stage.horizontalCenter
+            island.glances = ({ time: true, battery: true })
+            island.battery = 60
+            island.dodge = true
+            island.miniWhenHidden = true
+            island.windowsBehind = bigWindow
+            tryCompare(island, "height", island.sizes.mini.h)
+            const timeWidth = island.width
+            const time = findChild(island, "miniTime"), art = findChild(island, "miniArt"), slot = findChild(island, "miniSlot")
+            compare(art.visible, false)
+            // An animation in place of the time, with a little more room, playing as it shows.
+            island.miniShows = "builtin:cat"
+            compare(time.opacity, 0)
+            verify(art.visible)
+            verify(art.playing)
+            compare(art.name, "cat")
+            verify(slot.width >= Math.round(island.chipHeight * 2.5))
+            tryVerify(() => island.width > timeWidth)
+            // Not while nobody is there to watch it.
+            island.userIdle = true
+            compare(art.playing, false)
+            island.userIdle = false
+            // Growing back, the time comes out from where it was, and moves to its place.
+            settle(island)
+            const middle = slot.mapToItem(stage, slot.width / 2, 0).x
+            island.windowsBehind = []
+            verify(island.timeMoving)
+            const flyer = findChild(island, "timeFlyer")
+            const start = flyer.mapToItem(stage, flyer.width / 2, 0).x
+            verify(Math.abs(start - middle) <= 1, start + " vs " + middle)
+            tryVerify(() => !island.timeMoving, 1000)
+            // A file of one's own.
+            island.windowsBehind = bigWindow
+            island.miniShows = Qt.resolvedUrl("data/dot.gif")
+            tryVerify(() => findChild(island, "miniAnimation").visible)
+            tryVerify(() => findChild(island, "miniAnimation").status === AnimatedImage.Ready, 3000)
+            compare(art.visible, false)
+            island.miniShows = "time"
+            // Once it's in place.
+            tryCompare(time, "opacity", 1)
         }
 
         function test_full_screen_edge_brings_the_island_out() {

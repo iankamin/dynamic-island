@@ -707,6 +707,7 @@ Window {
         idleScroll: prefs.behaviour.idleScroll
         dodge: prefs.behaviour.dodgeWindows
         miniWhenHidden: prefs.behaviour.miniWhenHidden
+        miniShows: prefs.behaviour.miniShows || "time"
         pointer: dodgeWatcher.pointer
         fullScreenEdge: prefs.behaviour.fullScreenEdge
         windowsBehind: dodgeWatcher.windows
@@ -732,6 +733,7 @@ Window {
         previewGlances: settingsWindow.visible && settingsWindow.glancePreview
         busyOutputs: soundSource.busyOutputs
         kdeActivity: activityWatcher.activity
+        activityNames: activityWatcher.names
         onActivitySwitcherRequested: activityWatcher.openSwitcher()
         desktops: desktopWatcher.desktops
         onDesktopPicked: id => desktopWatcher.switchTo(id)
