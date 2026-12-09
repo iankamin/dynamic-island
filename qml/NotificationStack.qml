@@ -50,6 +50,8 @@ Item {
     signal replied(string id, string text)
     signal closed(string id)
     signal configured(string id)
+    // Clicked open to its whole text.
+    signal expanded(string id)
     // A switch in a card's gear menu, for the notification's app or its title.
     signal appRuleToggled(var note, string option, bool on)
     signal titleRuleToggled(var note, string option, bool on)
@@ -271,6 +273,7 @@ Item {
             onReplied: text => stack.replied(noteId, text)
             onCloseRequested: stack.closed(noteId)
             onConfigureRequested: stack.configured(noteId)
+            onExpandedByClick: stack.expanded(noteId)
             onLinkRequested: url => stack.linkRequested(url)
             onTimedOut: stack.timedOut(noteId)
         }

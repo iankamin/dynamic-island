@@ -311,11 +311,16 @@ Item {
     // seen and clicked. Not at the edge, which brings the island out instead, nor while the pointer
     // only passes over it on the way there.
     readonly property bool miniPointedAt: mini && !pointerAtEdge && L.pointIn(pointer, Qt.rect(x, y, width, height), 6)
+    // Once it has faded, it stays away while the pointer is anywhere in a wider zone around it:
+    // half its width further out to each side and below. It comes back when the pointer leaves
+    // the zone, or touches the screen edge, which brings the island out after the wait too.
+    readonly property rect miniZone: Qt.rect(x - width / 2, y, width * 2, height + width / 2)
+    readonly property bool miniInZone: mini && !pointerAtEdge && L.pointIn(pointer, miniZone, 0)
     property bool miniFaded: false
-    onMiniPointedAtChanged: if (!miniPointedAt) miniFaded = false
+    onMiniInZoneChanged: if (!miniInZone) miniFaded = false
     Timer {
         interval: 150
-        running: island.miniPointedAt
+        running: island.miniPointedAt && !island.miniFaded
         onTriggered: island.miniFaded = true
     }
     opacity: miniFaded ? 0 : 1

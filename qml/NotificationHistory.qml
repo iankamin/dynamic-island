@@ -29,6 +29,11 @@ QtObject {
     }
 
     function markSeen(id) { edit(items.map(r => r.id === id ? Object.assign({}, r, { seen: true }) : r)) }
+    // The one saved for a notification the island hosted, by its id in that run.
+    function markSeenHosted(hostId, session) {
+        if (items.some(r => r.hostId === hostId && r.session === session && !r.seen))
+            edit(items.map(r => r.hostId === hostId && r.session === session ? Object.assign({}, r, { seen: true }) : r))
+    }
     function remove(id) { edit(items.filter(r => r.id !== id)) }
     // Everything in one of the groups, by its key.
     function removeGroup(key) { edit(items.filter(r => r.key !== key)) }

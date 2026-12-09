@@ -616,6 +616,7 @@ Item {
                 onTitleRuleToggled: (row, option, on) => panel.noteTitleRuleToggled(row, option, on)
                 onSoundFileRequested: (service, event) => panel.noteSoundRequested(service, event)
                 onConfigureRequested: row => panel.noteConfigured(row)
+                onRowExpanded: id => panel.history.markSeen(id)
                 onActivated: (id, hostId) => {
                     panel.history.markSeen(id)
                     panel.noteActivated(hostId)

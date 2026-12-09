@@ -62,6 +62,26 @@ TestCase {
         compare(h.newCount, 0)
     }
 
+    // Read from its popup: only the one with that id, from that run.
+    function test_mark_seen_by_its_popup() {
+        const h = make()
+        h.add(Object.assign({}, telegram, { hostId: "7", session: "s1" }))
+        t = 1100
+        h.add(Object.assign({}, telegram, { title: "Budi", hostId: "7", session: "s0" }))
+        t = 1200
+        h.add(Object.assign({}, telegram, { title: "Ani", hostId: "8", session: "s1" }))
+        compare(h.newCount, 3)
+        editedSpy.clear()
+        h.markSeenHosted("7", "s1")
+        compare(h.newCount, 2)
+        compare(h.items.filter(r => r.seen).map(r => r.title), ["Rina"])
+        compare(editedSpy.count, 1)
+        // Again, or one that isn't there, changes nothing.
+        h.markSeenHosted("7", "s1")
+        h.markSeenHosted("9", "s1")
+        compare(editedSpy.count, 1)
+    }
+
     function test_remove_and_clear() {
         const h = make()
         h.add(telegram)

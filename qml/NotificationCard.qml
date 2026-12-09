@@ -26,6 +26,8 @@ Item {
     readonly property bool replying: buttons.replying
     // Whether its gear menu is open (NotificationRulesMenu, in NotificationStack): it waits meanwhile.
     property bool rulesOpen: false
+    // Its whole text, after a click on one that didn't all show. It stays up to be read.
+    property bool expanded: false
     // It won't be kept in history (NotificationHost.look()): its gear flashes, and stays orange.
     readonly property bool keptAway: note.kept === false
     readonly property alias timeLeft: time.share
@@ -36,6 +38,8 @@ Item {
     signal replied(string text)
     signal closeRequested()
     signal configureRequested()
+    // Clicked open to its whole text, which counts as reading it.
+    signal expandedByClick()
     // Its gear: the menu opens by it.
     signal rulesRequested(Item gear)
     signal linkRequested(string url)
@@ -54,7 +58,7 @@ Item {
     Countdown {
         id: time
         total: L.noteTime(card.note, card.usualTime)
-        held: card.paused || card.hovered || card.replying || card.rulesOpen
+        held: card.paused || card.hovered || card.replying || card.rulesOpen || card.expanded
         onDone: card.timedOut()
     }
 
@@ -102,7 +106,17 @@ Item {
             anchors.fill: parent
             acceptedButtons: Qt.LeftButton | Qt.MiddleButton
             cursorShape: card.note.hasDefault || card.note.desktopEntry ? Qt.PointingHandCursor : Qt.ArrowCursor
-            onClicked: mouse => mouse.button === Qt.MiddleButton ? card.closeRequested() : card.clicked()
+            // A click on one whose text doesn't all show shows it all first; the next one opens it.
+            onClicked: mouse => {
+                if (mouse.button === Qt.MiddleButton) {
+                    card.closeRequested()
+                } else if (!card.expanded && body.truncated) {
+                    card.expanded = true
+                    card.expandedByClick()
+                } else {
+                    card.clicked()
+                }
+            }
         }
 
         Column {
@@ -219,6 +233,7 @@ Item {
                     }
                     // Formatted text, links and all; KDE's library has cleaned it up.
                     Text {
+                        id: body
                         objectName: "cardBody"
                         visible: text !== ""
                         width: parent.width
@@ -229,7 +244,7 @@ Item {
                         font.pixelSize: 12
                         wrapMode: Text.Wrap
                         elide: Text.ElideRight
-                        maximumLineCount: card.hovered || card.replying ? 10 : 2
+                        maximumLineCount: card.expanded ? 1000 : card.hovered || card.replying ? 10 : 2
                         onLinkActivated: link => card.linkRequested(link)
                         HoverHandler {
                             enabled: parent.hoveredLink !== ""

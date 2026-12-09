@@ -203,6 +203,12 @@ Window {
         island.open = true
     }
     // Opens what a notification is about. With no action of its own, that's the app.
+    // Read from its popup: clicked, an action, a reply, or opened up to its whole text. Closing it
+    // with its X doesn't count: it stays among the new ones.
+    function markRead(id) {
+        if (host)
+            history.markSeenHosted(id, host.session)
+    }
     function openNote(id) {
         const note = host && (host.live[id] || stack.notes[id])
         if (!note)
@@ -835,15 +841,21 @@ Window {
         showTimeLeft: !root.hosting || root.host.showTimeLeft
         away: island.open
         onMoved: Qt.callLater(root.updateInputRegion)
-        onClicked: id => root.openNote(id)
+        onClicked: id => {
+            root.markRead(id)
+            root.openNote(id)
+        }
         onActionClicked: (id, key) => {
+            root.markRead(id)
             root.host.act(id, key)
             root.afterNote(id)
         }
         onReplied: (id, text) => {
+            root.markRead(id)
             root.host.reply(id, text)
             root.afterNote(id)
         }
+        onExpanded: id => root.markRead(id)
         onClosed: id => {
             root.host.close(id)
             stack.remove(id)

@@ -8,6 +8,8 @@ Item {
     id: tab
 
     property var groups: []
+    // The room to its right, where its scroll bar goes: the panel's margin (Island.qml's panelLoader).
+    property real gutter: 18
     property real lastSeen: 0
     property var now: () => Date.now()
     readonly property int newCount: groups.reduce((n, g) => n + L.newCount(g.rows, lastSeen), 0)
@@ -35,6 +37,8 @@ Item {
     signal actionClicked(string id, string hostId, string key)
     signal replied(string id, string hostId, string text)
     signal removeRequested(string id)
+    // A row clicked open to its whole text, which counts as reading it.
+    signal rowExpanded(string id)
     signal removeGroupRequested(string key)
     signal clearRequested()
 
@@ -121,7 +125,18 @@ Item {
         clip: true
         contentHeight: Math.max(leftColumn.height, rightColumn.height)
         boundsBehavior: Flickable.StopAtBounds
-        QQC.ScrollBar.vertical: QQC.ScrollBar { policy: QQC.ScrollBar.AsNeeded }
+        // Beside the list, not over it: in the middle of the room to its right, even if a little
+        // wider than that room (its handle is narrower). Rounded down, on a whole pixel: the style
+        // draws the handle half a pixel right of the middle.
+        QQC.ScrollBar.vertical: QQC.ScrollBar {
+            objectName: "notifScrollBar"
+            parent: flick.parent
+            anchors.top: flick.top
+            anchors.left: flick.right
+            anchors.leftMargin: Math.floor((tab.gutter - width) / 2)
+            anchors.bottom: flick.bottom
+            policy: QQC.ScrollBar.AsNeeded
+        }
 
         // Cards alternate between the two columns, so each column stacks without gaps.
         Column {
@@ -294,16 +309,31 @@ Item {
                     readonly property var note: L.liveNote(modelData, tab.live, tab.session)
                     objectName: "notifRow"
                     width: cardColumn.width
-                    height: 46 + (rowButtons.visible ? rowButtons.height + 8 : 0)
+                    // Its whole text, after a click on one that didn't all show, or its arrow.
+                    property bool expanded: false
+                    readonly property real textBottom: Math.max(46, bodyText.y + bodyText.height + 9)
+                    height: textBottom + (rowButtons.visible ? rowButtons.height + 8 : 0)
+                    function expand(on) {
+                        expanded = on
+                        if (on)
+                            tab.rowExpanded(modelData.id)
+                    }
                     readonly property bool rulesOpen: rulesMenu.opened && rulesMenu.note.id === modelData.id
                     radius: 10
                     color: hover.hovered ? palette.alternateBase : "transparent"
 
                     HoverHandler { id: hover }
+                    // A click on one whose text doesn't all show shows it all first; the next one opens it.
                     MouseArea {
                         anchors.fill: parent
-                        onClicked: row.note && row.note.hasDefault ? tab.activated(row.modelData.id, row.modelData.hostId)
-                            : tab.openRequested(row.modelData.id, row.modelData.desktopEntry || "", row.modelData.origin || "")
+                        onClicked: {
+                            if (!row.expanded && bodyText.truncated)
+                                row.expand(true)
+                            else if (row.note && row.note.hasDefault)
+                                tab.activated(row.modelData.id, row.modelData.hostId)
+                            else
+                                tab.openRequested(row.modelData.id, row.modelData.desktopEntry || "", row.modelData.origin || "")
+                        }
                     }
 
                     Rectangle {
@@ -339,14 +369,34 @@ Item {
                         font.features: { "tnum": 1 }
                     }
                     Text {
+                        id: bodyText
+                        objectName: "notifBody"
                         x: 22
                         anchors.top: titleText.bottom
                         anchors.topMargin: 3
-                        width: (configureRow.shown ? configureRow.x : removeRow.x) - x - 10
+                        // Clear of the buttons beside it, which are always kept room for.
+                        width: expandRow.x - x - 10
                         text: row.modelData.body
                         color: palette.placeholderText
                         font.pixelSize: 11
+                        wrapMode: Text.Wrap
+                        maximumLineCount: row.expanded ? 200 : 1
                         elide: Text.ElideRight
+                    }
+                    // Its whole text, or one line again, without opening it.
+                    ControlButton {
+                        id: expandRow
+                        objectName: "notifExpand"
+                        visible: (bodyText.truncated || row.expanded) && hover.hovered
+                        anchors.right: configureRow.shown ? configureRow.left : removeRow.left
+                        anchors.rightMargin: 2
+                        y: 22
+                        width: 20
+                        height: 20
+                        iconSize: 13
+                        iconName: row.expanded ? "go-up" : "go-down"
+                        iconColor: palette.placeholderText
+                        onClicked: row.expand(!row.expanded)
                     }
                     // The same as on its popup (NotificationCard): what happens to ones like it.
                     // Only while the island hosts them, as it's the island that follows the rules.
@@ -380,7 +430,7 @@ Item {
                         objectName: "notifButtons"
                         visible: any
                         x: 22
-                        y: 46
+                        y: row.textBottom
                         width: parent.width - 30
                         height: implicitHeight
                         note: row.note || ({})

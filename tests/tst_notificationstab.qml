@@ -312,6 +312,57 @@ Item {
             compare(all(t, "notifGroupMenu").length, 1)
         }
 
+        function test_click_shows_a_long_one_whole_first() {
+            const long = Array.from({ length: 40 }, (_, i) => "word" + i).join(" ")
+            const row = (id, body) => ({ id: id, key: "discord", app: "Discord", desktopEntry: "discord", icon: "", title: id, body: body, time: stage.now, seen: false })
+            const t = make([{ key: "discord", app: "Discord", icon: "", rows: [row("long", long), row("short", "hi")] }])
+            const expanded = []
+            t.rowExpanded.connect(id => expanded.push(id))
+            const r = rows(t)[0], body = findChild(r, "notifBody")
+            verify(body.truncated)
+            const before = r.height
+            // The first click shows all of it, and counts as reading it; the next one opens it.
+            mouseClick(r, 40, 10)
+            compare(expanded, ["long"])
+            compare(stage.calls, [])
+            tryVerify(() => !body.truncated)
+            tryVerify(() => r.height > before + 20)
+            wait(400)
+            mouseClick(r, 40, 10)
+            compare(stage.calls, ["open long discord"])
+            // Its arrow puts it back to one line, and out again, without opening it.
+            mouseMove(r, r.width / 2, 10)
+            const arrow = findChild(r, "notifExpand")
+            tryCompare(arrow, "visible", true)
+            compare(arrow.iconName, "go-up")
+            mouseClick(arrow)
+            tryVerify(() => body.truncated)
+            compare(arrow.iconName, "go-down")
+            wait(400)
+            mouseClick(arrow)
+            tryVerify(() => !body.truncated)
+            compare(stage.calls, ["open long discord"])
+            compare(expanded, ["long", "long"])
+            // One that all shows has no arrow, and opens at once.
+            const shortRow = rows(t)[1]
+            mouseMove(shortRow, shortRow.width / 2, 10)
+            tryCompare(findChild(shortRow, "notifRemove"), "visible", true)
+            compare(findChild(shortRow, "notifExpand").visible, false)
+            wait(400)
+            mouseClick(shortRow, 40, 10)
+            compare(stage.calls[stage.calls.length - 1], "open short discord")
+        }
+
+        // Beside the list, so it doesn't cover the notifications.
+        function test_scroll_bar_is_beside_the_list() {
+            const t = make()
+            const scroll = findChild(t, "notifScroll"), bar = findChild(t, "notifScrollBar")
+            // In the middle of the room to its right.
+            compare(bar.x, scroll.x + scroll.width + Math.floor((t.gutter - bar.width) / 2))
+            compare(bar.y, scroll.y)
+            compare(bar.height, scroll.height)
+        }
+
         function test_an_app_without_events_says_so() {
             const t = make()
             t.settings = fakeSettings({ name: "", events: [], service: "" })

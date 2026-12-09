@@ -30,6 +30,7 @@ Item {
             onReplied: (id, text) => stage.calls.push("reply " + id + " " + text)
             onClosed: id => stage.calls.push("close " + id)
             onConfigured: id => stage.calls.push("configure " + id)
+            onExpanded: id => stage.calls.push("expanded " + id)
             onAppRuleToggled: (note, option, on) => stage.calls.push("app " + note.id + " " + option + " " + on)
             onTitleRuleToggled: (note, option, on) => stage.calls.push("title " + note.id + " " + option + " " + on)
             onTimedOut: id => stage.calls.push("timeout " + id)
@@ -388,6 +389,40 @@ Item {
             tryCompare(menu, "visible", true)
             s.remove("1")
             compare(menu.visible, false)
+        }
+
+        function test_click_shows_a_long_one_whole_first() {
+            const s = make({ usualTime: 800 })
+            const long = Array.from({ length: 160 }, (_, i) => "word" + i).join(" ")
+            s.add(note("1", { body: long }))
+            s.add(note("2", { body: "Short" }))
+            settle(s)
+            const c = card(s, "1"), body = findChild(c, "cardBody")
+            mouseMove(c, 200, 20)
+            tryCompare(c, "hovered", true)
+            verify(body.truncated)
+            const shortHeight = c.height
+            // The first click shows all of it, and counts as reading it; it stays up to be read.
+            mouseClick(c, 200, 20)
+            compare(stage.calls, ["expanded 1"])
+            verify(c.expanded)
+            tryVerify(() => !body.truncated)
+            tryVerify(() => c.height > shortHeight)
+            mouseMove(stage, 5, 495)
+            wait(1300)
+            verify(!stage.calls.includes("timeout 1"), stage.calls)
+            // The next one opens it.
+            mouseMove(c, 200, 20)
+            wait(400)
+            mouseClick(c, 200, 20)
+            compare(stage.calls[stage.calls.length - 1], "click 1")
+            // One that all shows opens at once.
+            const other = card(s, "2")
+            mouseMove(other, 200, 20)
+            wait(400)
+            mouseClick(other, 200, 20)
+            compare(stage.calls[stage.calls.length - 1], "click 2")
+            compare(stage.calls.filter(x => x.startsWith("expanded")), ["expanded 1"])
         }
 
         function test_gear_flashes_when_it_wont_be_kept() {
