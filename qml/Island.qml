@@ -311,11 +311,14 @@ Item {
     // As the ultra-compact layout, it goes up off the screen while the pointer is over it, so what's
     // behind it can be seen and clicked. Not at the edge, which brings the island out instead, nor while the pointer
     // only passes over it on the way there.
-    readonly property bool miniPointedAt: mini && !pointerAtEdge && L.pointIn(pointer, Qt.rect(x, y, width, height), 6)
+    // Within 20 px of it counts.
+    readonly property bool miniPointedAt: mini && !pointerAtEdge && L.pointIn(pointer, Qt.rect(x, y, width, height), 20)
     // Once it has gone up, it stays away while the pointer is anywhere in a wider zone around it:
-    // half its width further out to each side and below. It comes back when the pointer leaves
-    // the zone, or touches the screen edge, which brings the island out after the wait too.
-    readonly property rect miniZone: Qt.rect(x - width / 2, y, width * 2, height + width / 2)
+    // miniZoneMargin further out in every direction. It comes back when the pointer leaves the
+    // zone, or touches the screen edge, which brings the island out after the wait too. KWin's
+    // script (dodge.js, POINTER_BAND) follows the pointer deep enough for it.
+    readonly property real miniZoneMargin: 60
+    readonly property rect miniZone: Qt.rect(x - miniZoneMargin, y - miniZoneMargin, width + 2 * miniZoneMargin, height + 2 * miniZoneMargin)
     readonly property bool miniInZone: mini && !pointerAtEdge && L.pointIn(pointer, miniZone, 0)
     property bool miniFaded: false
     onMiniInZoneChanged: if (!miniInZone) miniFaded = false

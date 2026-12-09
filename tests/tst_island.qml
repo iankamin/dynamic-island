@@ -2521,28 +2521,34 @@ Item {
             compare(island.shapeRect.width, island.width)
             verify(island.blurShows)
             // Pointing at it sends it up off the screen after a moment, as it is, with nothing blurred behind it then.
+            // Within 20 px of it counts as pointing at it.
+            island.pointer = Qt.point(island.x + island.width + 22, island.y + 4)
+            compare(island.miniPointedAt, false)
+            island.pointer = Qt.point(island.x + island.width + 19, island.y + 4)
+            verify(island.miniPointedAt)
             island.pointer = Qt.point(island.x + island.width / 2, island.y + 4)
             verify(island.miniPointedAt)
             tryCompare(island, "lift", 1)
             compare(island.opacity, 1)
             verify(island.shapeRect.y + island.shapeRect.height < 0)
             compare(island.blurShows, false)
-            // It stays away while the pointer is in a zone half its width further out each side and below.
-            island.pointer = Qt.point(island.x + island.width * 1.4, island.y + 4)
+            // It stays away while the pointer is in a zone 60 px further out in every direction.
+            compare(island.miniZoneMargin, 60)
+            island.pointer = Qt.point(island.x + island.width + 50, island.y + 4)
             compare(island.miniPointedAt, false)
             verify(island.miniInZone)
             wait(400)
             compare(island.lift, 1)
-            island.pointer = Qt.point(island.x - island.width * 0.4, island.y + island.height + island.width * 0.4)
+            island.pointer = Qt.point(island.x - 50, island.y + island.height + 50)
             wait(300)
             compare(island.lift, 1)
             // Out of the zone, it comes back.
-            island.pointer = Qt.point(island.x + island.width * 1.6, island.y + 4)
+            island.pointer = Qt.point(island.x + island.width + 70, island.y + 4)
             compare(island.miniInZone, false)
             tryCompare(island, "lift", 0)
             verify(island.blurShows)
             // Coming into the zone doesn't fade it: only pointing at it does.
-            island.pointer = Qt.point(island.x + island.width * 1.3, island.y + 4)
+            island.pointer = Qt.point(island.x + island.width + 40, island.y + 4)
             wait(400)
             compare(island.lift, 0)
             // Faded, touching the screen edge brings it back.
