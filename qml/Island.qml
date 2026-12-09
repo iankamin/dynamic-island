@@ -102,6 +102,10 @@ Item {
     property var liveNotes: ({})
     property string noteSession: ""
     property var noteSettings: null
+    // The island's own rules for titles, and a switch in a saved notification's gear menu.
+    property var noteRules: ({})
+    signal noteAppRuleToggled(var row, string option, bool on)
+    signal noteTitleRuleToggled(var row, string option, bool on)
     signal noteSoundRequested(string service, string event)
     signal noteConfigured(var row)
     signal noteActivated(string hostId)
@@ -2584,100 +2588,110 @@ Item {
             flyer.fly(art, target, panelLoader.item)
     }
 
-    Loader {
-        id: panelLoader
-        active: island.open
-        onLoaded: {
-            island.panelReady()
-            island.flyCoverIn()
-        }
-        focus: true
+    // The open panel, laid out for the island as it is. While the island grows to fit it, whatever
+    // doesn't fit yet is cut off at its edges instead of reaching past them.
+    Item {
+        objectName: "panelClip"
         anchors.fill: parent
-        anchors.margins: 18
-        anchors.topMargin: 14
-        sourceComponent: HomePanel {
-            tab: island.requestedTab || island.firstPage
-            songClock: island.songClock
-            onCloseRequested: island.open = false
-            showJoin: island.glances.meetings !== false
-            onLinkRequested: url => {
-                island.open = false
-                island.linkRequested(url)
+        clip: island.open && (island.height < island.size.h - 0.5 || island.width < island.size.w - 0.5)
+        Loader {
+            id: panelLoader
+            active: island.open
+            onLoaded: {
+                island.panelReady()
+                island.flyCoverIn()
             }
-            shelf: island.shelf
-            onShelfChanged: island.shelf = shelf
-            links: island.links
-            colors: island.colors
-            onColorPickRequested: {
-                island.open = false
-                island.colorPickRequested()
-            }
-            onCopyRequested: text => island.copyRequested(text)
-            clipboard: island.clipboard
-            notes: island.notes
-            todos: island.todos
-            updates: island.updates
-            updatePackages: island.updatePackages
-            aurUpdates: island.aurUpdates
-            aurPackages: island.aurPackages
-            aurHelper: island.aurHelper
-            btDevices: island.btDevices
-            onUpgradeRequested: {
-                island.open = false
-                island.upgradeRequested()
-            }
-            onAurUpgradeRequested: {
-                island.open = false
-                island.aurUpgradeRequested()
-            }
-            lyrics: island.lyrics
-            holidays: island.holidays
-            observances: island.observances
-            history: island.history
-            newNotifications: island.newNotifications
-            onNotificationsLeft: island.notificationsLeft()
-            liveNotes: island.liveNotes
-            noteSession: island.noteSession
-            noteSettings: island.noteSettings
-            onNoteSoundRequested: (service, event) => island.noteSoundRequested(service, event)
-            onNoteConfigured: row => island.noteConfigured(row)
-            onNoteActivated: hostId => {
-                island.open = false
-                island.noteActivated(hostId)
-            }
-            onNoteActionClicked: (hostId, key) => island.noteActionClicked(hostId, key)
-            onNoteReplied: (hostId, text) => island.noteReplied(hostId, text)
-            onNoteClosed: hostId => island.noteClosed(hostId)
-            onNotificationClicked: (entry, origin) => {
-                island.open = false
-                island.notificationClicked(entry, origin)
-            }
-            pageLayout: island.pageLayout
-            pagesOff: island.pagesOff
-            recentPages: island.recentPages
-            onPagesUsed: recent => {
-                island.recentPages = recent
-                island.pagesUsed(recent)
-            }
-            player: island.player
-            playerChoices: island.playerChoices
-            onPlayerPicked: p => island.playerPicked(p)
-            artUrl: island.artUrl
-            siteIcon: island.siteIcon
-            musicTint: island.coverTinted ? island.coverTint : palette.brightText
-            accentTint: island.musicTint
-            timer: island.timer
-            weather: island.weather
-            calendar: island.calendar
-            showQuickButtons: island.systemControls
-            quickHidden: island.quickHidden
-            quickOrder: island.quickOrder
-            showTime: island.panelTime
-            showDate: island.panelDate
-            sound: island.sound
-            onSettingsRequested: {
-                island.open = false
-                island.settingsRequested()
+            focus: true
+            anchors.fill: parent
+            anchors.margins: 18
+            anchors.topMargin: 14
+            sourceComponent: HomePanel {
+                tab: island.requestedTab || island.firstPage
+                songClock: island.songClock
+                onCloseRequested: island.open = false
+                showJoin: island.glances.meetings !== false
+                onLinkRequested: url => {
+                    island.open = false
+                    island.linkRequested(url)
+                }
+                shelf: island.shelf
+                onShelfChanged: island.shelf = shelf
+                links: island.links
+                colors: island.colors
+                onColorPickRequested: {
+                    island.open = false
+                    island.colorPickRequested()
+                }
+                onCopyRequested: text => island.copyRequested(text)
+                clipboard: island.clipboard
+                notes: island.notes
+                todos: island.todos
+                updates: island.updates
+                updatePackages: island.updatePackages
+                aurUpdates: island.aurUpdates
+                aurPackages: island.aurPackages
+                aurHelper: island.aurHelper
+                btDevices: island.btDevices
+                onUpgradeRequested: {
+                    island.open = false
+                    island.upgradeRequested()
+                }
+                onAurUpgradeRequested: {
+                    island.open = false
+                    island.aurUpgradeRequested()
+                }
+                lyrics: island.lyrics
+                holidays: island.holidays
+                observances: island.observances
+                history: island.history
+                newNotifications: island.newNotifications
+                onNotificationsLeft: island.notificationsLeft()
+                liveNotes: island.liveNotes
+                noteSession: island.noteSession
+                noteSettings: island.noteSettings
+                noteRules: island.noteRules
+                onNoteAppRuleToggled: (row, option, on) => island.noteAppRuleToggled(row, option, on)
+                onNoteTitleRuleToggled: (row, option, on) => island.noteTitleRuleToggled(row, option, on)
+                onNoteSoundRequested: (service, event) => island.noteSoundRequested(service, event)
+                onNoteConfigured: row => island.noteConfigured(row)
+                onNoteActivated: hostId => {
+                    island.open = false
+                    island.noteActivated(hostId)
+                }
+                onNoteActionClicked: (hostId, key) => island.noteActionClicked(hostId, key)
+                onNoteReplied: (hostId, text) => island.noteReplied(hostId, text)
+                onNoteClosed: hostId => island.noteClosed(hostId)
+                onNotificationClicked: (entry, origin) => {
+                    island.open = false
+                    island.notificationClicked(entry, origin)
+                }
+                pageLayout: island.pageLayout
+                pagesOff: island.pagesOff
+                recentPages: island.recentPages
+                onPagesUsed: recent => {
+                    island.recentPages = recent
+                    island.pagesUsed(recent)
+                }
+                player: island.player
+                playerChoices: island.playerChoices
+                onPlayerPicked: p => island.playerPicked(p)
+                artUrl: island.artUrl
+                siteIcon: island.siteIcon
+                musicTint: island.coverTinted ? island.coverTint : palette.brightText
+                accentTint: island.musicTint
+                timer: island.timer
+                weather: island.weather
+                calendar: island.calendar
+                showQuickButtons: island.systemControls
+                quickHidden: island.quickHidden
+                quickOrder: island.quickOrder
+                showTime: island.panelTime
+                showDate: island.panelDate
+                sound: island.sound
+                onSettingsRequested: {
+                    island.open = false
+                    island.settingsRequested()
+                }
             }
         }
     }

@@ -111,6 +111,10 @@ Item {
     property var liveNotes: ({})
     property string noteSession: ""
     property var noteSettings: null
+    // The island's own rules for titles, and a switch in a saved notification's gear menu.
+    property var noteRules: ({})
+    signal noteAppRuleToggled(var row, string option, bool on)
+    signal noteTitleRuleToggled(var row, string option, bool on)
     signal noteSoundRequested(string service, string event)
     signal noteConfigured(var row)
     signal noteActivated(string hostId)
@@ -607,6 +611,9 @@ Item {
                 live: panel.liveNotes
                 session: panel.noteSession
                 settings: panel.noteSettings
+                noteRules: panel.noteRules
+                onAppRuleToggled: (row, option, on) => panel.noteAppRuleToggled(row, option, on)
+                onTitleRuleToggled: (row, option, on) => panel.noteTitleRuleToggled(row, option, on)
                 onSoundFileRequested: (service, event) => panel.noteSoundRequested(service, event)
                 onConfigureRequested: row => panel.noteConfigured(row)
                 onActivated: (id, hostId) => {

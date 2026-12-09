@@ -17,6 +17,9 @@ Item {
     property bool showTimeLeft: true
     // Out of the way, as while the panel is open. Their times wait, and new ones are kept for later.
     property bool away: false
+    // For each card's gear: KDE's settings (AppNotifySettings) and the island's rules for titles.
+    property var appSettings: null
+    property var noteRules: ({})
 
     // What's known about each, by id. Replaced as a whole on changes, so bindings follow.
     property var notes: ({})
@@ -47,6 +50,9 @@ Item {
     signal replied(string id, string text)
     signal closed(string id)
     signal configured(string id)
+    // A switch in a card's gear menu, for the notification's app or its title.
+    signal appRuleToggled(var note, string option, bool on)
+    signal titleRuleToggled(var note, string option, bool on)
     signal timedOut(string id)
     signal linkRequested(string url)
     signal moreRequested()
@@ -73,6 +79,8 @@ Item {
             card.startTime()
     }
     function remove(id) {
+        if (rulesMenu.opened && rulesMenu.note.id === id)
+            rulesMenu.close()
         waiting = waiting.filter(w => w !== id)
         if (!order.includes(id))
             return
@@ -94,6 +102,10 @@ Item {
         }
         if (!away && more.visible)
             out.push({ rect: Qt.rect(stack.x + more.x, stack.y + more.y, more.width, more.height), radius: more.radius })
+        if (!away && rulesMenu.opened) {
+            const a = rulesMenu.area
+            out.push({ rect: Qt.rect(stack.x + a.x, stack.y + a.y, a.width, a.height), radius: rulesMenu.radius })
+        }
         return out
     }
     function cardOf(id) {
@@ -204,6 +216,15 @@ Item {
             topRadius: stack.topRadius
             usualTime: stack.usualTime
             showTimeLeft: stack.showTimeLeft
+            rulesOpen: rulesMenu.opened && rulesMenu.note.id === noteId
+            onHoveredChanged: {
+                if (hovered)
+                    stack.hoveredId = noteId
+                else if (stack.hoveredId === noteId)
+                    stack.hoveredId = ""
+            }
+            // Under the card, at its gear.
+            onRulesRequested: gear => rulesMenu.toggle(stack.notes[noteId] || note, gear, card.y + card.height + 6)
             paused: stack.away || leaving
             enabled: !leaving
 
@@ -253,6 +274,22 @@ Item {
             onLinkRequested: url => stack.linkRequested(url)
             onTimedOut: stack.timedOut(noteId)
         }
+    }
+
+    // The card the pointer is on, which keeps its gear menu open.
+    property string hoveredId: ""
+    // A card's gear menu. Nothing else here takes a press, so it goes once the pointer has left it and its card.
+    NotificationRulesMenu {
+        id: rulesMenu
+        bounds: stack
+        appSettings: stack.appSettings
+        noteRules: stack.noteRules
+        leaveTime: 900
+        keptBy: opened && stack.hoveredId === note.id
+        onAppToggled: (n, option, on) => stack.appRuleToggled(n, option, on)
+        onTitleToggled: (n, option, on) => stack.titleRuleToggled(n, option, on)
+        onSettingsRequested: n => stack.configured(n.id)
+        onAreaChanged: stack.moved()
     }
 
     // How many are waiting for room, under the last one.

@@ -169,6 +169,9 @@ QtObject {
         location: prefs.location
         category: "host"
         property bool enabled: false
+        // The island's own rules for notifications of one title from one app (L.parseNoteRules()).
+        // Not reset with the rest: they're made one at a time.
+        property string noteRules: ""
     }
 
     property Settings show: Settings {

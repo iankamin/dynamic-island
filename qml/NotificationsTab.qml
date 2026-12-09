@@ -25,6 +25,10 @@ Item {
     signal soundFileRequested(string service, string event)
     // KDE's page for what a row is, as from its popup.
     signal configureRequested(var row)
+    // The island's own rules for titles (L.noteRule()), and a switch in a row's gear menu.
+    property var noteRules: ({})
+    signal appRuleToggled(var row, string option, bool on)
+    signal titleRuleToggled(var row, string option, bool on)
 
     signal openRequested(string id, string desktopEntry, string origin)
     signal activated(string id, string hostId)
@@ -35,7 +39,22 @@ Item {
     signal clearRequested()
 
     // A new list of groups makes new cards, so the menu isn't in one.
-    onGroupsChanged: if (!groups.some(g => g.key === settingsMenu.key)) settingsMenu.close()
+    onGroupsChanged: {
+        if (!groups.some(g => g.key === settingsMenu.key))
+            settingsMenu.close()
+        if (rulesMenu.opened && !groups.some(g => g.rows.some(r => r.id === rulesMenu.note.id)))
+            rulesMenu.close()
+    }
+    // A saved notification's gear menu, as on its popup.
+    NotificationRulesMenu {
+        id: rulesMenu
+        bounds: tab
+        appSettings: tab.settings
+        noteRules: tab.noteRules
+        onAppToggled: (row, option, on) => tab.appRuleToggled(row, option, on)
+        onTitleToggled: (row, option, on) => tab.titleRuleToggled(row, option, on)
+        onSettingsRequested: row => tab.configureRequested(row)
+    }
     NotificationSettingsMenu {
         id: settingsMenu
         objectName: "notifSettingsMenu"
@@ -93,6 +112,7 @@ Item {
 
     Flickable {
         id: flick
+        objectName: "notifScroll"
         visible: tab.groups.length > 0
         anchors.top: head.bottom
         anchors.topMargin: 14
@@ -275,6 +295,7 @@ Item {
                     objectName: "notifRow"
                     width: cardColumn.width
                     height: 46 + (rowButtons.visible ? rowButtons.height + 8 : 0)
+                    readonly property bool rulesOpen: rulesMenu.opened && rulesMenu.note.id === modelData.id
                     radius: 10
                     color: hover.hovered ? palette.alternateBase : "transparent"
 
@@ -321,18 +342,19 @@ Item {
                         x: 22
                         anchors.top: titleText.bottom
                         anchors.topMargin: 3
-                        width: (configureRow.configurable ? configureRow.x : removeRow.x) - x - 10
+                        width: (configureRow.shown ? configureRow.x : removeRow.x) - x - 10
                         text: row.modelData.body
                         color: palette.placeholderText
                         font.pixelSize: 11
                         elide: Text.ElideRight
                     }
-                    // The same as on its popup (NotificationCard).
+                    // The same as on its popup (NotificationCard): what happens to ones like it.
+                    // Only while the island hosts them, as it's the island that follows the rules.
                     ControlButton {
                         id: configureRow
-                        readonly property bool configurable: tab.settings !== null && L.noteConfigurable(row.modelData)
+                        readonly property bool shown: tab.settings !== null
                         objectName: "notifConfigure"
-                        visible: configurable && hover.hovered
+                        visible: shown && (hover.hovered || row.rulesOpen)
                         anchors.right: removeRow.left
                         anchors.rightMargin: 2
                         y: 22
@@ -340,8 +362,8 @@ Item {
                         height: 20
                         iconSize: 13
                         iconName: "configure"
-                        iconColor: palette.placeholderText
-                        onClicked: tab.configureRequested(row.modelData)
+                        iconColor: row.rulesOpen ? palette.windowText : palette.placeholderText
+                        onClicked: rulesMenu.toggle(row.modelData, configureRow)
                     }
                     RemoveButton {
                         id: removeRow

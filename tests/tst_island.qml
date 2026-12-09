@@ -2733,6 +2733,21 @@ Item {
             compare(island.tucked, true)
         }
 
+        function test_panel_stays_inside_the_island_while_it_opens() {
+            const { island } = make(null)
+            settle(island)
+            const clip = findChild(island, "panelClip")
+            compare(clip.clip, false)
+            island.open = true
+            // While it grows to fit the panel, nothing in it reaches past its edges.
+            verify(island.height < island.size.h)
+            compare(clip.clip, true)
+            compare([clip.x, clip.y, clip.width, clip.height], [0, 0, island.width, island.height])
+            // Once it's there, nothing is cut off, so menus and the like can reach out.
+            tryCompare(island, "height", island.size.h)
+            tryCompare(clip, "clip", false)
+        }
+
         function test_tour_steps_through_and_finishes() {
             const { island } = make({})
             let finished = 0
@@ -4005,6 +4020,8 @@ Item {
             island.requestedTab = "notifications"
             island.open = true
             tryCompare(findChild(island, "homePanel"), "tab", "notifications")
+            // Once it's open: while it grows, the tabs past its edges can't be seen or clicked.
+            tryCompare(findChild(island, "panelClip"), "clip", false)
             mouseClick(findChild(island, "tab-music"))
             compare(left, 1)
         }

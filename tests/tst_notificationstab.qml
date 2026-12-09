@@ -242,21 +242,25 @@ Item {
             compare(findChild(second, "noteEventReset").enabled, false)
         }
 
-        // The same button as on its popup, for what KDE has settings for.
-        function test_each_notification_opens_its_settings() {
+        // The same gear as on its popup, with the same menu, for every saved notification.
+        function test_each_notification_has_its_gear_menu() {
             const row = (id, more) => Object.assign({ id: id, key: "org.kde.powerdevil", app: "Power", desktopEntry: "org.kde.powerdevil", icon: "", title: id, body: "text", time: stage.now, seen: true }, more)
             const saved = [row("a", { service: "powerdevil", event: "lowbattery", configurable: true, hostId: "4", session: "s" }),
                            row("b", { service: "", event: "", configurable: false }), row("c", {}), row("d", { desktopEntry: "" })]
             const t = make([{ key: "org.kde.powerdevil", app: "Power", icon: "", rows: saved }])
-            const asked = []
+            // Room for its menu.
+            t.height = stage.height
+            const asked = [], toggled = []
             t.configureRequested.connect(r => asked.push(r))
+            t.appRuleToggled.connect((r, option, on) => toggled.push("app " + r.id + " " + option + " " + on))
+            t.titleRuleToggled.connect((r, option, on) => toggled.push("title " + r.id + " " + option + " " + on))
             const button = at => {
                 const r = rows(t)[at]
                 mouseMove(r, r.width / 2, 10)
                 tryCompare(findChild(r, "notifRemove"), "visible", true)
                 return findChild(r, "notifConfigure")
             }
-            // Not while Plasma is the host.
+            // Not while Plasma is the host: the island doesn't follow the rules then.
             compare(button(0).visible, false)
             t.settings = fakeSettings()
             const gear = button(0), x = findChild(rows(t)[0], "notifRemove")
@@ -267,19 +271,43 @@ Item {
             const gap = x.mapToItem(t, 0, 0).x - gear.mapToItem(t, gear.width, 0).x
             verify(gap >= 0 && gap < 6, gap)
             compare(x.mapToItem(t, 0, 0).y, gear.mapToItem(t, 0, 0).y)
+            // Its menu, a popup by it: not a click on the notification, and not the app's menu.
+            const before = rows(t)[0].height
             mouseClick(gear)
-            compare(asked.length, 1)
-            compare([asked[0].desktopEntry, asked[0].service, asked[0].event, asked[0].hostId, asked[0].session], ["org.kde.powerdevil", "powerdevil", "lowbattery", "4", "s"])
-            // Not a click on the notification, and not the app's menu.
+            const menu = findChild(t, "rulesMenu")
+            tryCompare(menu, "visible", true)
+            compare(rows(t)[0].height, before)
+            verify(menu.y + menu.height <= t.height)
             compare(stage.calls, [])
             compare(findChild(t, "notifSettingsMenu").opened, false)
-            // As on popups: not for what KDE can't tell apart. Ones from before that was saved go by their app.
-            compare(button(1).visible, false)
-            tryCompare(button(2), "visible", true)
-            compare(button(3).visible, false)
-            // Away with the pointer, like the X.
+            const toggle = name => findChild(findChild(menu, name), "ruleToggle")
+            // Two quick clicks would be taken as a double click.
+            wait(400)
+            mouseClick(toggle("rulesTitle-popup"))
+            wait(400)
+            mouseClick(toggle("rulesApp-history"))
+            compare(toggled, ["title a popup false", "app a history false"])
+            // KDE's page, for what it has settings for.
+            wait(400)
+            mouseClick(findChild(menu, "rulesMore"))
+            compare(asked.length, 1)
+            compare([asked[0].desktopEntry, asked[0].service, asked[0].event, asked[0].hostId, asked[0].session], ["org.kde.powerdevil", "powerdevil", "lowbattery", "4", "s"])
+            compare(menu.visible, false)
+            // Every saved one has a gear, even what KDE can't tell apart.
+            for (const at of [1, 2, 3])
+                tryCompare(button(at), "visible", true)
+            wait(400)
+            mouseClick(button(1))
+            tryCompare(menu, "visible", true)
+            compare(findChild(menu, "rulesMore").visible, false)
+            // Away with the pointer, the open one keeps its gear; a press elsewhere puts it away.
             mouseMove(t, 2, 2)
             tryCompare(findChild(rows(t)[2], "notifConfigure"), "visible", false)
+            compare(findChild(rows(t)[1], "notifConfigure").visible, true)
+            wait(400)
+            mouseClick(t, 2, 2)
+            compare(menu.visible, false)
+            compare(stage.calls, [])
             // The app's own menu is still there.
             compare(all(t, "notifGroupMenu").length, 1)
         }

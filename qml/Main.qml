@@ -91,6 +91,8 @@ Window {
             island.startTour()
         }
         onQuitRequested: Qt.quit()
+        onNoteRuleToggled: (note, option, on) => root.setNoteTitle(note, option, on)
+        onNoteRuleRemoved: (key, title) => root.removeNoteRule(key, title)
     }
 
     MprisPlayers { id: mpris }
@@ -164,7 +166,10 @@ Window {
         active: false
         visible: false
         source: "NotificationHost.qml"
-        onLoaded: item.window = root
+        onLoaded: {
+            item.window = root
+            item.noteRules = Qt.binding(() => root.noteRules)
+        }
         onStatusChanged: if (status === Loader.Error) root.hostFailed = true
     }
     // It should have both by now, even during a busy login.
@@ -185,9 +190,11 @@ Window {
         function onChanged(note) { stack.update(note) }
         function onRemoved(id) { stack.remove(id) }
         function onRecorded(note) {
+            // Counted among the new ones only if both its app's badge and its title's rule allow it.
+            const badge = note.badge !== false && L.noteAppAllows(appNotifySettings.load(note.desktopEntry || "", note.service || ""), "badge")
             history.add({ app: note.app, desktopEntry: note.desktopEntry, icon: L.iconSource(note.icon || note.appIcon || note.desktopEntry), origin: note.origin,
                           title: note.title || note.app, body: L.plainBody(note.body), replaces: note.replaces, hostId: note.id, session: root.host.session,
-                          service: note.service, event: note.event, configurable: note.configurable })
+                          service: note.service, event: note.event, configurable: note.configurable, badge: badge })
         }
         function onHistoryRequested() { root.showNotifications() }
     }
@@ -253,6 +260,21 @@ Window {
     }
 
     AppNotifySettings { id: appNotifySettings }
+    // What happens to notifications while the island hosts them: KDE's settings for each app, and
+    // the island's own rules for each title from one (NotificationRules).
+    readonly property var noteRules: L.parseNoteRules(prefs.host.noteRules)
+    function setNoteApp(n, option, on) {
+        appNotifySettings.set(n.desktopEntry || "", n.service || "", L.NOTE_APP_OPTIONS[option], on)
+    }
+    // A title only gets what its app allows, so turning a title's switch on turns its app's on too.
+    function setNoteTitle(n, option, on) {
+        if (on && !L.noteAppAllows(appNotifySettings.load(n.desktopEntry || "", n.service || ""), option))
+            setNoteApp(n, option, true)
+        prefs.host.noteRules = JSON.stringify(L.setNoteRule(noteRules, n, option, on))
+    }
+    function removeNoteRule(key, title) {
+        prefs.host.noteRules = JSON.stringify(L.removeNoteRule(noteRules, key, title))
+    }
     // Made without a parent: a window like the island's can't have others of its own.
     property var soundPicker: null
     Component {
@@ -652,6 +674,9 @@ Window {
         liveNotes: root.hosting ? root.host.live : ({})
         noteSession: root.hosting ? root.host.session : ""
         noteSettings: root.hosting ? appNotifySettings : null
+        noteRules: root.noteRules
+        onNoteAppRuleToggled: (row, option, on) => root.setNoteApp(row, option, on)
+        onNoteTitleRuleToggled: (row, option, on) => root.setNoteTitle(row, option, on)
         // As on its popup, for as long as KDE has the notification: some apps open settings of their
         // own. After that, the page KDE would open. The panel would be in front of it.
         onNoteConfigured: row => {
@@ -824,6 +849,10 @@ Window {
             stack.remove(id)
         }
         onConfigured: id => root.host.configure(id)
+        appSettings: root.hosting ? appNotifySettings : null
+        noteRules: root.noteRules
+        onAppRuleToggled: (note, option, on) => root.setNoteApp(note, option, on)
+        onTitleRuleToggled: (note, option, on) => root.setNoteTitle(note, option, on)
         onTimedOut: id => {
             root.host.expire(id)
             stack.remove(id)

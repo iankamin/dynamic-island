@@ -28,6 +28,11 @@ QQC.ApplicationWindow {
     property var plasmaClipboard: null
     signal tourRequested()
     signal quitRequested()
+    // The island's own rules for notifications of one title from one app: a switch, or one removed.
+    // Main.qml turns an app's switch on with its title's.
+    signal noteRuleToggled(var note, string option, bool on)
+    signal noteRuleRemoved(string key, string title)
+    readonly property var noteRuleApps: L.noteRuleApps(L.parseNoteRules(prefs.host.noteRules))
 
     title: "Dynamic Island settings"
     width: 760
@@ -131,6 +136,7 @@ QQC.ApplicationWindow {
             { label: "Panel", icon: "view-grid" },
             { label: "Music", icon: "applications-multimedia" },
             { label: "Alerts", icon: "preferences-desktop-notification" },
+            { label: "Notification rules", icon: "preferences-desktop-notification-bell" },
             { label: "Calendar", icon: "view-calendar" },
             { label: "Weather", icon: "weather-few-clouds" },
             { label: "Clipboard and links", icon: "edit-paste" },
@@ -1013,6 +1019,72 @@ QQC.ApplicationWindow {
                 }
             }
 
+            // ── The island's own rules for titles, made with a notification's gear ──
+            Page {
+                title: "Notification rules"
+                Section {
+                    title: "How they work"
+                    Hint {
+                        text: "Rules for notifications with one title from one app, kept by the island on top of KDE's settings for the app. "
+                              + "Make one with the gear on a notification, on its popup or in the history. A title only gets what its app allows: "
+                              + "turning one of its switches on here turns its app's on too."
+                    }
+                    Hint {
+                        objectName: "noteRulesNotHosted"
+                        visible: !win.hosted
+                        text: "The island doesn't host notifications just now, so these aren't followed (Alerts → Notifications)."
+                    }
+                    QQC.Label {
+                        objectName: "noteRulesNone"
+                        visible: win.noteRuleApps.length === 0
+                        text: "None yet."
+                        opacity: 0.7
+                    }
+                }
+                // A table, by app: the app above its titles, each with a switch for each rule.
+                Section {
+                    title: "Rules"
+                    visible: win.noteRuleApps.length > 0
+                    RuleRow {
+                        objectName: "noteRulesHead"
+                        head: true
+                    }
+                    Repeater {
+                        model: win.noteRuleApps
+                        delegate: ColumnLayout {
+                            id: ruleApp
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.topMargin: Kirigami.Units.smallSpacing
+                            spacing: 2
+                            RowLayout {
+                                objectName: "noteRuleApp-" + ruleApp.modelData.key
+                                spacing: Kirigami.Units.smallSpacing
+                                Kirigami.Icon {
+                                    implicitWidth: Kirigami.Units.iconSizes.small
+                                    implicitHeight: Kirigami.Units.iconSizes.small
+                                    source: ruleApp.modelData.key.startsWith("@other:") ? "applications-other" : L.iconSource(ruleApp.modelData.icon)
+                                    fallback: "preferences-desktop-notification"
+                                }
+                                QQC.Label {
+                                    text: ruleApp.modelData.name
+                                    textFormat: Text.PlainText
+                                    font.weight: Font.DemiBold
+                                }
+                            }
+                            Repeater {
+                                model: ruleApp.modelData.titles
+                                delegate: RuleRow {
+                                    required property var modelData
+                                    app: ruleApp.modelData
+                                    rule: modelData
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             Page {
                 title: "Calendar"
                 Section {
@@ -1564,6 +1636,107 @@ QQC.ApplicationWindow {
         wrapMode: Text.Wrap
         opacity: 0.7
         font: Kirigami.Theme.smallFont
+    }
+
+    // A row of the notification rules' table, under its app, or with head the column names: the
+    // title, a switch for each rule, and a button to remove it.
+    component RuleRow: RowLayout {
+        id: ruleRow
+        property bool head: false
+        property var app: null
+        property var rule: null
+        Layout.fillWidth: true
+        // Set in under the app's name.
+        Layout.leftMargin: Kirigami.Units.iconSizes.small + Kirigami.Units.smallSpacing
+        spacing: 6
+        QQC.Label {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 60
+            Layout.preferredWidth: 160
+            text: ruleRow.head ? "Title" : ruleRow.rule.title || "(no title)"
+            textFormat: Text.PlainText
+            font: ruleRow.head ? Kirigami.Theme.smallFont : Kirigami.Theme.defaultFont
+            opacity: ruleRow.head ? 0.7 : 1
+            elide: Text.ElideRight
+        }
+        Repeater {
+            model: L.NOTE_RULES
+            delegate: Item {
+                id: cell
+                required property var modelData
+                Layout.preferredWidth: 46
+                Layout.preferredHeight: Math.max(name.implicitHeight, 22)
+                QQC.Label {
+                    id: name
+                    visible: ruleRow.head
+                    width: parent.width
+                    anchors.verticalCenter: parent.verticalCenter
+                    horizontalAlignment: Text.AlignHCenter
+                    text: cell.modelData.short
+                    font: Kirigami.Theme.smallFont
+                    opacity: 0.7
+                    wrapMode: Text.Wrap
+                }
+                AccentSwitch {
+                    visible: !ruleRow.head
+                    anchors.centerIn: parent
+                    objectName: ruleRow.head ? "" : "noteRule-" + ruleRow.rule.title + "-" + cell.modelData.key
+                    checked: !ruleRow.head && ruleRow.rule[cell.modelData.key]
+                    onSwitched: on => win.noteRuleToggled({ desktopEntry: ruleRow.app.desktopEntry, service: ruleRow.app.service, app: ruleRow.app.name,
+                                                            appIcon: ruleRow.app.icon, title: ruleRow.rule.title }, cell.modelData.key, on)
+                    QQC.ToolTip.text: cell.modelData.label
+                    QQC.ToolTip.visible: hovered
+                    QQC.ToolTip.delay: 500
+                }
+            }
+        }
+        Item {
+            Layout.preferredWidth: 28
+            Layout.preferredHeight: 28
+            QQC.ToolButton {
+                objectName: ruleRow.head ? "" : "noteRuleRemove"
+                visible: !ruleRow.head
+                anchors.fill: parent
+                icon.name: "edit-delete-remove"
+                text: "Remove"
+                display: QQC.AbstractButton.IconOnly
+                QQC.ToolTip.text: "Remove this rule: the title goes back to following its app"
+                QQC.ToolTip.visible: hovered
+                onClicked: win.noteRuleRemoved(ruleRow.app.key, ruleRow.rule.title)
+            }
+        }
+    }
+
+    // A switch in the island's accent colour, as in its notification menus.
+    component AccentSwitch: Rectangle {
+        id: accentSwitch
+        property bool checked: false
+        readonly property bool hovered: switchArea.containsMouse
+        signal switched(bool on)
+        implicitWidth: 30
+        implicitHeight: 16
+        width: 30
+        height: 16
+        radius: 8
+        color: checked ? win.prefs.style.accent : Kirigami.Theme.disabledTextColor
+        Behavior on color { ColorAnimation { duration: 120 } }
+        Rectangle {
+            x: accentSwitch.checked ? parent.width - width - 2 : 2
+            y: 2
+            width: 12
+            height: 12
+            radius: 6
+            color: "white"
+            Behavior on x { NumberAnimation { duration: 120 } }
+        }
+        MouseArea {
+            id: switchArea
+            anchors.fill: parent
+            anchors.margins: -4
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: accentSwitch.switched(!accentSwitch.checked)
+        }
     }
 
     component SliderRow: RowLayout {

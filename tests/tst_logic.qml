@@ -360,6 +360,51 @@ TestCase {
         compare(g({ show: on, preview: true }).kind, "clock")
     }
 
+    function test_note_rules() {
+        const discord = { desktopEntry: "discord", app: "Discord", appIcon: "discord", title: "Rizky" }
+        const shell = { desktopEntry: "", app: "notify-send", title: "Done" }
+        compare(L.noteRuleKey(discord), "discord")
+        compare(L.noteRuleKey(shell), "@other:notify-send")
+        compare(L.noteRuleKey({ service: "powerdevil", app: "Power" }), "service:powerdevil")
+        compare(L.parseNoteRules("{bad"), {})
+        compare(L.parseNoteRules("[]"), {})
+        // Each on until turned off.
+        compare(L.noteRule({}, discord), { history: true, popup: true, dnd: true, badge: true })
+        let rules = L.setNoteRule({}, discord, "popup", false)
+        rules = L.setNoteRule(rules, discord, "badge", false)
+        compare(L.noteRule(rules, discord), { history: true, popup: false, dnd: true, badge: false })
+        compare(L.noteRule(rules, Object.assign({}, discord, { title: "Other" })).popup, true)
+        compare(rules.discord.name, "Discord")
+        compare(rules.discord.desktopEntry, "discord")
+        // Back on, it stays, with every switch on too, until it's removed.
+        rules = L.setNoteRule(rules, discord, "popup", true)
+        compare(rules.discord.titles.Rizky, { badge: false })
+        const allOn = L.setNoteRule(rules, discord, "badge", true)
+        compare(allOn.discord.titles.Rizky, {})
+        compare(L.noteRule(allOn, discord), { history: true, popup: true, dnd: true, badge: true })
+        compare(L.noteRuleApps(allOn).map(a => a.titles.map(t => t.title)), [["Rizky"]])
+        compare(L.removeNoteRule(allOn, "discord", "Rizky"), {})
+        rules = L.setNoteRule(L.setNoteRule(rules, shell, "history", false), Object.assign({}, discord, { title: "Art" }), "dnd", false)
+        compare(L.noteRuleApps(rules).map(a => a.name + ": " + a.titles.map(t => t.title).join(", ")), ["Discord: Art, Rizky", "notify-send: Done"])
+        compare(L.noteRuleApps(rules)[1].titles[0].history, false)
+        compare(L.removeNoteRule(rules, "@other:notify-send", "Done")["@other:notify-send"], undefined)
+        compare(L.removeNoteRule(rules, "discord", "Rizky").discord.titles, { Art: { dnd: false } })
+        // What the app allows: an app without badges counts them on.
+        compare(L.noteAppAllows({ popups: false }, "popup"), false)
+        compare(L.noteAppAllows({ badges: false, hasBadges: false }, "badge"), true)
+        compare(L.noteAppAllows({ badges: false, hasBadges: true }, "badge"), false)
+        compare(L.noteAppAllows({}, "history"), true)
+    }
+
+    function test_new_count_leaves_out_what_shows_no_badge() {
+        const n = (title, badge) => ({ app: "Discord", desktopEntry: "discord", title: title, body: "", icon: "", badge: badge })
+        let items = L.historyAdd([], n("a"), 1000, 7)
+        items = L.historyAdd(items, n("b", false), 2000, 7)
+        compare(items[0].badge, false)
+        compare(items[1].badge, undefined)
+        compare(L.newCount(items, 0), 1)
+    }
+
     function test_glance_layout() {
         compare(L.glanceLayout(""), L.GLANCE_LAYOUT)
         compare(L.GLANCE_SECTIONS.map(s => s.title), ["Left Glance", "Center Glance", "Right Glance"])

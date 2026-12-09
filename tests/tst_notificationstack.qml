@@ -11,6 +11,14 @@ Item {
     property var calls: []
 
     Component {
+        id: appSettingsComp
+        QtObject {
+            property var values: ({ other: false, name: "Telegram Desktop", popups: true, dnd: false, history: true, badges: true, hasBadges: true })
+            signal changed()
+            function load(entry, service) { return values }
+        }
+    }
+    Component {
         id: comp
         NotificationStack {
             width: 1366
@@ -22,6 +30,8 @@ Item {
             onReplied: (id, text) => stage.calls.push("reply " + id + " " + text)
             onClosed: id => stage.calls.push("close " + id)
             onConfigured: id => stage.calls.push("configure " + id)
+            onAppRuleToggled: (note, option, on) => stage.calls.push("app " + note.id + " " + option + " " + on)
+            onTitleRuleToggled: (note, option, on) => stage.calls.push("title " + note.id + " " + option + " " + on)
             onTimedOut: id => stage.calls.push("timeout " + id)
             onLinkRequested: url => stage.calls.push("link " + url)
         }
@@ -282,12 +292,118 @@ Item {
             compare(stage.calls[1], "click 1")
             mouseMove(c, 210, 22)
             tryCompare(c, "hovered", true)
+            // The gear opens its menu; KDE's page is a link in it.
             mouseClick(findChild(c, "cardConfigure"))
+            verify(c.rulesOpen)
+            compare(stage.calls.length, 2)
+            const more = findChild(findChild(s, "rulesMenu"), "rulesMore")
+            tryCompare(more, "visible", true)
+            // Two quick clicks would be taken as a double click.
+            wait(400)
+            mouseClick(more)
             compare(stage.calls[2], "configure 1")
+            compare(c.rulesOpen, false)
+            mouseMove(c, 210, 22)
+            tryCompare(c, "hovered", true)
             mouseClick(findChild(c, "cardClose"))
             compare(stage.calls[3], "close 1")
             mouseClick(c, 200, 20, Qt.MiddleButton)
             compare(stage.calls[4], "close 1")
+        }
+
+        function test_every_popup_has_a_gear_with_its_menu() {
+            const s = make({ usualTime: 800 })
+            s.appSettings = createTemporaryObject(appSettingsComp, stage)
+            s.add(note("1", { configurable: false, kept: true }))
+            settle(s)
+            const c = card(s, "1"), gear = findChild(c, "cardConfigure"), menu = findChild(s, "rulesMenu")
+            // Always there, not only while pointed at, and for what KDE can't tell apart too.
+            compare(c.hovered, false)
+            verify(gear.visible)
+            compare(String(gear.iconColor), String(c.palette.placeholderText))
+            compare(menu.visible, false)
+            // Its menu: a popup under the card, by its gear, with the app's switches and the title's.
+            const before = c.height
+            mouseClick(gear)
+            verify(c.rulesOpen)
+            tryCompare(menu, "visible", true)
+            compare(c.height, before)
+            verify(menu.y >= c.y + c.height, menu.y + " vs " + (c.y + c.height))
+            verify(Math.abs(menu.x + menu.width - gear.mapToItem(s, gear.width, 0).x) <= 1)
+            compare(findChild(menu, "rulesApp").children[0].children[1].text, "Telegram Desktop")
+            compare(findChild(menu, "rulesTitle").children[0].children[1].text, "Title 1")
+            compare(findChild(menu, "rulesMore").visible, false)
+            // It takes clicks: it's in the window's input region.
+            verify(s.shapes().some(r => Math.abs(r.rect.y - (s.y + menu.y)) < 1 && Math.abs(r.rect.height - menu.height) < 1))
+            // The card waits while it's open, and it stays while it's pointed at.
+            mouseMove(menu, 20, 20)
+            wait(1300)
+            verify(menu.visible)
+            verify(!stage.calls.some(x => x.startsWith("timeout")), stage.calls)
+            // The switches, in the accent colour when on.
+            const toggle = name => findChild(findChild(menu, name), "ruleToggle")
+            compare(toggle("rulesApp-popup").checked, true)
+            compare(String(toggle("rulesApp-popup").color), "#ff0000")
+            // The app's history is off: so is the title's, which follows it.
+            s.appSettings.values = Object.assign({}, s.appSettings.values, { history: false })
+            s.appSettings.changed()
+            compare(toggle("rulesApp-history").checked, false)
+            compare(toggle("rulesTitle-history").checked, false)
+            compare(toggle("rulesTitle-popup").checked, true)
+            // A title switch of its own.
+            s.noteRules = L.setNoteRule({}, s.notes["1"], "popup", false)
+            compare(toggle("rulesTitle-popup").checked, false)
+            compare(toggle("rulesApp-popup").checked, true)
+            // Flips go out with the notification. Two quick clicks would be taken as a double click.
+            mouseClick(toggle("rulesApp-dnd"))
+            wait(400)
+            mouseClick(toggle("rulesTitle-history"))
+            wait(400)
+            mouseClick(toggle("rulesTitle-badge"))
+            compare(stage.calls.filter(x => !x.startsWith("timeout")), ["app 1 dnd true", "title 1 history true", "title 1 badge false"])
+            // A click between the switches isn't a click on the notification.
+            mouseClick(menu, menu.width / 2, 6)
+            verify(!stage.calls.includes("click 1"))
+            verify(menu.visible)
+            // Once the pointer has left it and its card, it goes, and the card's time goes on.
+            mouseMove(stage, 5, 495)
+            tryCompare(menu, "visible", false, 2000)
+            compare(c.rulesOpen, false)
+            tryVerify(() => stage.calls.includes("timeout 1"), 3000)
+        }
+
+        function test_gear_menu_goes_with_its_notification() {
+            const s = make()
+            s.add(note("1"))
+            settle(s)
+            const menu = findChild(s, "rulesMenu")
+            mouseClick(findChild(card(s, "1"), "cardConfigure"))
+            tryCompare(menu, "visible", true)
+            // Its gear again puts it away.
+            wait(400)
+            mouseClick(findChild(card(s, "1"), "cardConfigure"))
+            tryCompare(menu, "visible", false)
+            wait(400)
+            mouseClick(findChild(card(s, "1"), "cardConfigure"))
+            tryCompare(menu, "visible", true)
+            s.remove("1")
+            compare(menu.visible, false)
+        }
+
+        function test_gear_flashes_when_it_wont_be_kept() {
+            const s = make()
+            s.add(note("1", { kept: false }))
+            s.add(note("2", { kept: true }))
+            settle(s)
+            const flash = id => findChild(findChild(card(s, id), "cardConfigure"), "cardConfigureFlash")
+            // A few pulses, then it stays orange.
+            tryVerify(() => flash("1").opacity > 0.2, 1000)
+            compare(flash("2").opacity, 0)
+            tryCompare(flash("1"), "opacity", 0, 3000)
+            wait(700)
+            compare(flash("1").opacity, 0)
+            compare(String(findChild(card(s, "1"), "cardConfigure").iconColor), "#ff9f0a")
+            compare(String(findChild(card(s, "2"), "cardConfigure").iconColor) === "#ff9f0a", false)
         }
 
         function test_reply() {

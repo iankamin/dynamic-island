@@ -1666,6 +1666,11 @@ function historyAdd(items, n, nowMs, days) {
         row.event = n.event || ""
         row.configurable = !!n.configurable
     }
+    // A rule can leave it out of the count of new ones (newCount).
+    if (n.badge === false)
+        row.badge = false
+    else
+        delete row.badge
     return historyPrune([row].concat(items.filter((r, i) => i !== at)), nowMs, days)
 }
 
@@ -1690,6 +1695,88 @@ function noteSources(rows) {
 
 // Whether KDE has settings for a saved notification, as its popup would show. Ones saved before
 // that was kept had them if it knew their app.
+// ── The island's own rules for one title from one app, on top of KDE's for the app. ──
+// Each switch is on unless turned off; what shows is the app's and the title's together.
+var NOTE_RULES = [
+    { key: "history", label: "Show in history", short: "History" },
+    { key: "popup", label: "Show as a popup", short: "Popup" },
+    { key: "dnd", label: "Show during Do Not Disturb", short: "Do Not Disturb" },
+    { key: "badge", label: "Show badge", short: "Badge" }
+]
+// KDE's name for each, as AppNotifySettings takes it.
+var NOTE_APP_OPTIONS = { history: "history", popup: "popups", dnd: "dnd", badge: "badges" }
+// Whose rules they are: the app, or its service, or, for one KDE can't tell apart, its name.
+function noteRuleKey(n) {
+    return n.desktopEntry || (n.service ? "service:" + n.service : "@other:" + (n.app || ""))
+}
+// The saved rules: { key: { name, icon, desktopEntry, service, titles: { title: { option: false } } } }.
+function parseNoteRules(text) {
+    try {
+        const rules = JSON.parse(text || "{}")
+        return rules && typeof rules === "object" && !Array.isArray(rules) ? rules : {}
+    } catch (e) {
+        return {}
+    }
+}
+// A title's own switches, each on unless it was turned off.
+function noteRule(rules, n) {
+    const app = (rules || {})[noteRuleKey(n)]
+    const own = app && app.titles ? app.titles[n.title || ""] : null
+    const out = {}
+    for (const r of NOTE_RULES)
+        out[r.key] = !own || own[r.key] !== false
+    return out
+}
+function setNoteRule(rules, n, option, on) {
+    const key = noteRuleKey(n), title = n.title || ""
+    const next = Object.assign({}, rules)
+    const app = Object.assign({}, next[key] || {}, { name: n.app || (next[key] || {}).name || "", icon: n.appIcon || n.icon || (next[key] || {}).icon || n.desktopEntry || "",
+                                                     desktopEntry: n.desktopEntry || "", service: n.service || "" })
+    app.titles = Object.assign({}, app.titles || {})
+    const own = Object.assign({}, app.titles[title] || {})
+    if (on)
+        delete own[option]
+    else
+        own[option] = false
+    // It stays, with every switch on too, until it's removed (removeNoteRule()).
+    app.titles[title] = own
+    next[key] = app
+    return next
+}
+function removeNoteRule(rules, key, title) {
+    const app = rules[key]
+    if (!app || !app.titles || !(title in app.titles))
+        return rules
+    const next = Object.assign({}, rules)
+    const titles = Object.assign({}, app.titles)
+    delete titles[title]
+    if (Object.keys(titles).length > 0)
+        next[key] = Object.assign({}, app, { titles: titles })
+    else
+        delete next[key]
+    return next
+}
+// Every rule, by app and then by title: { key, name, icon, desktopEntry, service, titles: [{ title, history, popup, dnd, badge }] }.
+// A title with every switch on is listed too, until it's removed.
+function noteRuleApps(rules) {
+    return Object.keys(rules || {}).map(key => {
+        const app = rules[key]
+        const titles = Object.keys(app.titles || {}).sort((a, b) => a.localeCompare(b)).map(title => {
+            const row = { title: title }
+            for (const r of NOTE_RULES)
+                row[r.key] = app.titles[title][r.key] !== false
+            return row
+        })
+        return { key: key, name: app.name || key, icon: app.icon || "", desktopEntry: app.desktopEntry || "", service: app.service || "", titles: titles }
+    }).filter(a => a.titles.length > 0).sort((a, b) => a.name.localeCompare(b.name))
+}
+// Whether the app lets it (AppNotifySettings.load(), values). An app without badges counts them on.
+function noteAppAllows(values, option) {
+    if (option === "badge" && values && values.hasBadges === false)
+        return true
+    return !values || values[NOTE_APP_OPTIONS[option]] !== false
+}
+
 function noteConfigurable(row) {
     return row.configurable !== undefined ? row.configurable : !!(row.desktopEntry || row.service)
 }
@@ -1716,8 +1803,9 @@ function isNewItem(item, lastSeen) {
     return !item.seen && item.time > lastSeen
 }
 
+// Those a badge counts: not the ones a rule leaves out of it.
 function newCount(items, lastSeen) {
-    return items.filter(r => isNewItem(r, lastSeen)).length
+    return items.filter(r => isNewItem(r, lastSeen) && r.badge !== false).length
 }
 
 // Items are newest first, so groups come out ordered by their newest row.

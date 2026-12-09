@@ -24,6 +24,10 @@ Item {
 
     readonly property bool hovered: hover.hovered
     readonly property bool replying: buttons.replying
+    // Whether its gear menu is open (NotificationRulesMenu, in NotificationStack): it waits meanwhile.
+    property bool rulesOpen: false
+    // It won't be kept in history (NotificationHost.look()): its gear flashes, and stays orange.
+    readonly property bool keptAway: note.kept === false
     readonly property alias timeLeft: time.share
     readonly property real radius: 22
 
@@ -32,6 +36,8 @@ Item {
     signal replied(string text)
     signal closeRequested()
     signal configureRequested()
+    // Its gear: the menu opens by it.
+    signal rulesRequested(Item gear)
     signal linkRequested(string url)
     signal timedOut()
 
@@ -48,7 +54,7 @@ Item {
     Countdown {
         id: time
         total: L.noteTime(card.note, card.usualTime)
-        held: card.paused || card.hovered || card.replying
+        held: card.paused || card.hovered || card.replying || card.rulesOpen
         onDone: card.timedOut()
     }
 
@@ -143,21 +149,22 @@ Item {
                             font.weight: Font.DemiBold
                             elide: Text.ElideRight
                         }
-                        // The app's name, or the buttons while it's pointed at. The space stays
-                        // the same, so the title doesn't move.
+                        // The gear, always, and beside it the app's name, or the close button while it's
+                        // pointed at. The space stays the same, so the title doesn't move.
                         Item {
                             id: corner
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
-                            width: Math.max(tools.width, Math.min(appName.implicitWidth, 110))
+                            width: gear.width + 2 + Math.max(close.width, Math.min(appName.implicitWidth, 110))
                             height: 20
                             Text {
                                 id: appName
                                 objectName: "cardApp"
                                 visible: !card.hovered
-                                anchors.right: parent.right
+                                anchors.right: gear.left
+                                anchors.rightMargin: 2
                                 anchors.verticalCenter: parent.verticalCenter
-                                width: parent.width
+                                width: parent.width - gear.width - 2
                                 horizontalAlignment: Text.AlignRight
                                 text: card.note.origin || card.note.app || ""
                                 textFormat: Text.PlainText
@@ -165,30 +172,47 @@ Item {
                                 font.pixelSize: 11
                                 elide: Text.ElideRight
                             }
-                            Row {
-                                id: tools
+                            ControlButton {
+                                id: close
+                                objectName: "cardClose"
                                 visible: card.hovered
+                                anchors.right: gear.left
+                                anchors.rightMargin: 2
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 20
+                                height: 20
+                                iconSize: 13
+                                iconName: "window-close-symbolic"
+                                iconColor: palette.placeholderText
+                                onClicked: card.closeRequested()
+                            }
+                            ControlButton {
+                                id: gear
+                                objectName: "cardConfigure"
                                 anchors.right: parent.right
                                 anchors.verticalCenter: parent.verticalCenter
-                                spacing: 2
-                                ControlButton {
-                                    objectName: "cardConfigure"
-                                    visible: !!card.note.configurable
-                                    width: 20
-                                    height: 20
-                                    iconSize: 13
-                                    iconName: "configure"
-                                    iconColor: palette.placeholderText
-                                    onClicked: card.configureRequested()
-                                }
-                                ControlButton {
-                                    objectName: "cardClose"
-                                    width: 20
-                                    height: 20
-                                    iconSize: 13
-                                    iconName: "window-close-symbolic"
-                                    iconColor: palette.placeholderText
-                                    onClicked: card.closeRequested()
+                                width: 20
+                                height: 20
+                                iconSize: 13
+                                iconName: "configure"
+                                iconColor: card.keptAway ? "#ff9f0a" : card.rulesOpen ? palette.windowText : palette.placeholderText
+                                onClicked: card.rulesRequested(gear)
+                                // A few pulses when it comes in, if it won't be kept in history.
+                                Rectangle {
+                                    objectName: "cardConfigureFlash"
+                                    z: -1
+                                    anchors.centerIn: parent
+                                    width: 22
+                                    height: 22
+                                    radius: 11
+                                    color: "#ff9f0a"
+                                    opacity: 0
+                                    SequentialAnimation on opacity {
+                                        running: card.keptAway
+                                        loops: 3
+                                        NumberAnimation { to: 0.45; duration: 260; easing.type: Easing.OutQuad }
+                                        NumberAnimation { to: 0; duration: 340; easing.type: Easing.InQuad }
+                                    }
                                 }
                             }
                         }

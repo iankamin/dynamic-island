@@ -21,6 +21,12 @@ Item {
     readonly property string session: String(Date.now())
     // Everything that can still be clicked or answered, by id; some of it has left the screen.
     property var live: ({})
+    // The island's own rules for titles from an app (L.noteRule()), on top of KDE's for the app.
+    property var noteRules: ({})
+    // Whether one will be kept in history, as its card shows: KDE's settings and the island's rule.
+    function keeps(note, rule) {
+        return !note.transient && rule.history && find(past, note.id) >= 0
+    }
 
     // Do not disturb, worked out as Plasma's widget does.
     property int clock: 0
@@ -229,18 +235,25 @@ Item {
         }
         for (const note of now) {
             const old = before[note.id]
+            const rule = L.noteRule(noteRules, note)
+            note.kept = keeps(note, rule)
             if (!old) {
                 const at = popups.index(find(popups, note.id), 0)
-                // The cards time it: it may have to wait for room first.
-                popups.stopTimeout(at)
-                popups.playSoundHint(at)
                 // KDE's settings page lists the apps that have shown one. Those with events of their own are there already.
                 if (note.desktopEntry && !note.service) {
                     settings.registerKnownApplication(note.desktopEntry)
                     settings.save()
                 }
+                // The island's rule for its title can keep it off the screen, or out of do not disturb.
+                if (!rule.popup || (inhibited && !rule.dnd)) {
+                    expire(note.id)
+                    continue
+                }
+                // The cards time it: it may have to wait for room first.
+                popups.stopTimeout(at)
+                popups.playSoundHint(at)
                 added(note)
-            } else if (old.stamp !== note.stamp) {
+            } else if (old.stamp !== note.stamp || old.kept !== note.kept) {
                 popups.stopTimeout(popups.index(find(popups, note.id), 0))
                 changed(note)
             }
@@ -253,11 +266,15 @@ Item {
                 usable[note.id] = note
             if (note.transient)
                 continue
+            // The island's rule for its title can keep it out, or out of the count of new ones.
+            const rule = L.noteRule(noteRules, note)
+            if (!rule.history)
+                continue
             const old = kept[note.id]
             if (old === undefined)
-                recorded(Object.assign({ replaces: 0 }, note))
+                recorded(Object.assign({ replaces: 0, badge: rule.badge }, note))
             else if (old !== note.stamp && note.updated > 0 && !JSON.parse(old).includes(note.updated))
-                recorded(Object.assign({ replaces: 1 }, note))
+                recorded(Object.assign({ replaces: 1, badge: rule.badge }, note))
         }
         kept = nextKept
         // Ones whose app's popups are shown but that its history leaves out can be used while they're up.

@@ -735,6 +735,58 @@ TestCase {
         verify(win.results.some(r => r.label === "Hide the island when a window is behind it"))
     }
 
+    function test_note_rules_page() {
+        const { prefs, win } = make()
+        prefs.host.noteRules = ""
+        win.showPage("Notification rules")
+        waitForRendering(win.contentItem)
+        const find = name => findChild(win.contentItem, name)
+        compare(find("noteRulesNone").visible, true)
+        compare(find("noteRulesNotHosted").visible, true)
+        prefs.host.noteRules = JSON.stringify(L.setNoteRule({}, { desktopEntry: "discord", app: "Discord", appIcon: "discord", title: "Rizky" }, "popup", false))
+        waitForRendering(win.contentItem)
+        compare(find("noteRulesNone").visible, false)
+        verify(find("noteRuleApp-discord"))
+        const popup = find("noteRule-Rizky-popup"), history = find("noteRule-Rizky-history")
+        compare(popup.checked, false)
+        compare(history.checked, true)
+        const toggled = [], removed = []
+        win.noteRuleToggled.connect((n, option, on) => toggled.push([n.desktopEntry, n.app, n.title, option, on].join(" ")))
+        win.noteRuleRemoved.connect((key, title) => removed.push(key + " " + title))
+        mouseClick(history)
+        compare(toggled, ["discord Discord Rizky history false"])
+        // Every switch back on, it's still listed: only its X takes it away.
+        prefs.host.noteRules = JSON.stringify(L.setNoteRule(L.parseNoteRules(prefs.host.noteRules), { desktopEntry: "discord", app: "Discord", title: "Rizky" }, "popup", true))
+        waitForRendering(win.contentItem)
+        verify(find("noteRule-Rizky-popup") !== null)
+        compare(find("noteRule-Rizky-popup").checked, true)
+        verify(find("noteRuleApp-discord") !== null)
+        mouseClick(find("noteRuleRemove"))
+        compare(removed, ["discord Rizky"])
+        // A table by app: the app above its titles, each with the rules' switches on one line.
+        const head = find("noteRulesHead"), app = find("noteRuleApp-discord")
+        const y = item => item.mapToItem(null, 0, item.height / 2).y
+        // Made again with each change.
+        const historyNow = find("noteRule-Rizky-history"), popupNow = find("noteRule-Rizky-popup")
+        verify(y(app) < y(historyNow) - 5, y(app) + " vs " + y(historyNow))
+        verify(Math.abs(y(popupNow) - y(historyNow)) <= 2)
+        verify(head.visible)
+        verify(y(head) < y(app))
+        // A second title from the same app goes under the same app; and it all fits the narrowest window.
+        prefs.host.noteRules = JSON.stringify(L.setNoteRule(L.parseNoteRules(prefs.host.noteRules),
+                                                            { desktopEntry: "discord", app: "Discord", title: "A very long title that goes on and on" }, "dnd", false))
+        waitForRendering(win.contentItem)
+        compare(findChild(win.contentItem, "noteRuleApp-discord") !== null, true)
+        const titles = ["A very long title that goes on and on", "Rizky"].map(t => find("noteRule-" + t + "-dnd"))
+        verify(titles.every(t => t !== null))
+        verify(y(titles[1]) > y(titles[0]))
+        win.width = win.minimumWidth
+        waitForRendering(win.contentItem)
+        const page = findChild(win.contentItem, "settingsPages").children[win.page]
+        compare(overflowing(page.contentItem.contentItem.children[0], page, page.availableWidth, []), [])
+        prefs.host.noteRules = ""
+    }
+
     function test_holiday_settings() {
         const { prefs, win } = make()
         win.showPage("Calendar")
