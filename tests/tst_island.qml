@@ -2492,7 +2492,9 @@ Item {
             tryCompare(island, "height", island.sizes.mini.h)
             verify(island.height < island.barHeight, island.height)
             tryCompare(island, "width", island.sizes.mini.w)
-            verify(island.width < time.implicitWidth + island.chipHeight + 2 * island.miniPad.bottom, island.width)
+            verify(island.width <= Math.ceil(time.implicitWidth) + 2 * island.miniPad.x, island.width)
+            verify(island.miniPad.x < island.chipHeight / 2, island.miniPad.x)
+            verify(island.miniPad.bottom < island.chipHeight / 6, island.miniPad.bottom)
             // As the notch, the time goes right up to the screen edge; as the pill, it's in the middle.
             compare(island.miniPad.top, 0)
             compare(island.height, island.chipHeight + island.miniPad.bottom)

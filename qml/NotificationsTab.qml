@@ -39,6 +39,8 @@ Item {
     signal removeRequested(string id)
     // A row clicked open to its whole text, which counts as reading it.
     signal rowExpanded(string id)
+    // A link in one's text.
+    signal linkRequested(string url)
     signal removeGroupRequested(string key)
     signal clearRequested()
 
@@ -376,12 +378,21 @@ Item {
                         anchors.topMargin: 3
                         // Clear of the buttons beside it, which are always kept room for.
                         width: expandRow.x - x - 10
-                        text: row.modelData.body
+                        // As on its popup: line breaks, bold and links. Those saved before are plain.
+                        // Its line breaks as spaces until it's opened up, so its one line shows more than the first.
+                        text: row.modelData.rich && !row.expanded ? L.oneLine(row.modelData.body) : row.modelData.body
+                        textFormat: row.modelData.rich ? Text.StyledText : Text.PlainText
                         color: palette.placeholderText
+                        linkColor: palette.accent
                         font.pixelSize: 11
                         wrapMode: Text.Wrap
                         maximumLineCount: row.expanded ? 200 : 1
                         elide: Text.ElideRight
+                        onLinkActivated: link => tab.linkRequested(link)
+                        HoverHandler {
+                            enabled: parent.hoveredLink !== ""
+                            cursorShape: Qt.PointingHandCursor
+                        }
                     }
                     // Its whole text, or one line again, without opening it.
                     ControlButton {

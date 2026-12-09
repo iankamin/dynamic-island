@@ -193,7 +193,7 @@ Window {
             // Counted among the new ones only if both its app's badge and its title's rule allow it.
             const badge = note.badge !== false && L.noteAppAllows(appNotifySettings.load(note.desktopEntry || "", note.service || ""), "badge")
             history.add({ app: note.app, desktopEntry: note.desktopEntry, icon: L.iconSource(note.icon || note.appIcon || note.desktopEntry), origin: note.origin,
-                          title: note.title || note.app, body: L.plainBody(note.body), replaces: note.replaces, hostId: note.id, session: root.host.session,
+                          title: note.title || note.app, body: note.body, rich: true, replaces: note.replaces, hostId: note.id, session: root.host.session,
                           service: note.service, event: note.event, configurable: note.configurable, badge: badge })
         }
         function onHistoryRequested() { root.showNotifications() }

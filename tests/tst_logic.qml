@@ -396,6 +396,26 @@ TestCase {
         compare(L.noteAppAllows({}, "history"), true)
     }
 
+    function test_history_keeps_the_popups_formatting() {
+        const n = { app: "Shell", desktopEntry: "", title: "Build", body: "line one<br/>key: <b>value</b>", icon: "", rich: true }
+        const items = L.historyAdd([], n, 1000, 7)
+        compare(items[0].body, "line one<br/>key: <b>value</b>")
+        compare(items[0].rich, true)
+        compare(L.historyAdd([], Object.assign({}, n, { rich: undefined }), 1000, 7)[0].rich, undefined)
+        // An overheard update of it is plain text, which mustn't be read as markup.
+        const update = L.historyAdd(items, { app: "Shell", desktopEntry: "", title: "Build", body: "a <b> c", icon: "", replaces: 3 }, 2000, 7)
+        compare(update.length, 1)
+        compare(update[0].body, "a <b> c")
+        compare(update[0].rich, undefined)
+    }
+
+    function test_one_line() {
+        compare(L.oneLine("Sender<br/>message"), "Sender message")
+        compare(L.oneLine("a <br>\n<BR />b<br/><br/>c<br/>"), "a b c")
+        compare(L.oneLine("key: <b>value</b>"), "key: <b>value</b>")
+        compare(L.oneLine(undefined), "")
+    }
+
     function test_new_count_leaves_out_what_shows_no_badge() {
         const n = (title, badge) => ({ app: "Discord", desktopEntry: "discord", title: title, body: "", icon: "", badge: badge })
         let items = L.historyAdd([], n("a"), 1000, 7)

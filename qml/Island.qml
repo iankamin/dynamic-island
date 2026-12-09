@@ -758,8 +758,9 @@ Item {
     // Around the ultra-compact layout's time: as little as still looks like the island. As the
     // notch, the screen edge is its top, so the time goes right up to it.
     readonly property var miniPad: {
-        const y = Math.max(2, Math.round(chipHeight / 6))
-        return { x: Math.round((chipHeight + 2 * y) * 0.45), top: pill ? y : 0, bottom: y }
+        // Snug: to the sides, a quarter of its height, which still keeps the time clear of its round ends.
+        const y = Math.max(1, Math.round(chipHeight / 12))
+        return { x: Math.round((chipHeight + 2 * y) / 4), top: pill ? y : 0, bottom: y }
     }
     readonly property bool cyclePaused: swipePause.running
     property int wheelAccum: 0

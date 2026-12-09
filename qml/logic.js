@@ -1573,11 +1573,9 @@ function noteBody(html) {
     return String(html || "").replace(/^\s*<\?xml[^>]*\?>/, "").replace(/<\/?html>/g, "").trim()
 }
 
-// The same without any formatting, for one line in the history.
-function plainBody(html) {
-    return String(html || "").replace(/<br\s*\/?>/gi, " ").replace(/<[^>]*>/g, "")
-        .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;|&apos;/g, "'").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&")
-        .replace(/\s+/g, " ").trim()
+// The same on one line, for a history row that isn't opened up: its line breaks become spaces.
+function oneLine(html) {
+    return String(html || "").replace(/(\s*<br\s*\/?>\s*)+/gi, " ").trim()
 }
 
 // An icon's name or address; apps can send a plain path.
@@ -1666,6 +1664,12 @@ function historyAdd(items, n, nowMs, days) {
         row.event = n.event || ""
         row.configurable = !!n.configurable
     }
+    // Formatted as on its popup (KDE's cleaned-up text, as NotificationHost gives it), or plain.
+    // Set again on an update, whose text may be plain where the one it replaces wasn't.
+    if (n.rich)
+        row.rich = true
+    else
+        delete row.rich
     // A rule can leave it out of the count of new ones (newCount).
     if (n.badge === false)
         row.badge = false

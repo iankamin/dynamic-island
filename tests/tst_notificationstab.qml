@@ -363,6 +363,32 @@ Item {
             compare(bar.height, scroll.height)
         }
 
+        // As on its popup: line breaks, colons, bold and links; plain ones stay plain.
+        function test_saved_text_keeps_its_formatting() {
+            const row = (id, body, rich) => ({ id: id, key: "shell", app: "Shell", desktopEntry: "", icon: "", title: id, body: body, rich: rich, time: stage.now, seen: true })
+            const long = 'line one<br/>key: <b>value</b><br/><a href="https://example.com">site</a><br/>' + "more words ".repeat(30).trim()
+            const t = make([{ key: "shell", app: "Shell", icon: "", rows: [row("rich", long, true), row("plain", "a <b> c", undefined),
+                                                                          row("short", "Sender<br/>message", true)] }])
+            t.height = stage.height
+            const links = []
+            t.linkRequested.connect(url => links.push(url))
+            const rich = findChild(rows(t)[0], "notifBody"), plain = findChild(rows(t)[1], "notifBody"), short = findChild(rows(t)[2], "notifBody")
+            compare(rich.textFormat, Text.StyledText)
+            compare(plain.textFormat, Text.PlainText)
+            // One line until it's opened up, with more than the text before its first break; then each on its own.
+            compare(short.text, "Sender message")
+            verify(!short.truncated)
+            verify(rich.truncated)
+            verify(rich.text.startsWith("line one key: <b>value</b> <a"))
+            mouseClick(rows(t)[0], 40, 10)
+            tryVerify(() => !rich.truncated)
+            compare(rich.text, long)
+            verify(rich.lineCount >= 4)
+            // Its link opens.
+            rich.linkActivated("https://example.com")
+            compare(links, ["https://example.com"])
+        }
+
         function test_an_app_without_events_says_so() {
             const t = make()
             t.settings = fakeSettings({ name: "", events: [], service: "" })

@@ -554,7 +554,6 @@ Item {
             compare(L.noteTime({ timeout: -1, files: ["a"] }, 5000), 10000)
             compare(L.noteTime({ timeout: 0, files: ["a"] }, 5000), 0)
             compare(L.noteTime({ timeout: 300 }, 5000), 300)
-            compare(L.plainBody("<b>a</b> &amp;lt; b<br/>c &lt;d&gt;"), "a &lt; b c <d>")
             compare(L.fileNameOf("file:///tmp/a%20b.txt"), "a b.txt")
             compare(L.fileNameOf("file:///tmp/100%.txt"), "100%.txt")
             compare(L.folderOf("file:///tmp/x/a.txt"), "file:///tmp/x/")
