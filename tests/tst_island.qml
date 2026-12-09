@@ -126,6 +126,36 @@ Item {
             compare(findChild(island, "jobCancel1").visible, false)
         }
 
+        // Closing, a level keeps to the island's sides as it shrinks towards the middle, and is gone
+        // before it would spill past them, even into the micro island.
+        function test_a_level_shrinks_towards_the_middle_when_it_closes() {
+            const { island } = make(null)
+            island.dodge = true
+            island.windowsBehind = bigWindow
+            island.miniWhenHidden = true
+            tryCompare(island, "height", island.sizes.mini.h)
+            island.showAlert({ kind: "volume", value: 40, muted: false }, 400)
+            tryCompare(island, "mode", "alert", 2000)
+            const row = findChild(island, "singleLevel"), view = row.parent
+            const icon = findChild(island, "alertLevelIcon"), bar = findChild(island, "alertLevelBar"), number = findChild(island, "alertLevelText")
+            tryCompare(view, "opacity", 1)
+            tryVerify(() => island.mode !== "alert", 2000)
+            let seen = 0
+            for (let i = 0; i < 40 && view.visible; ++i) {
+                const left = icon.mapToItem(island, 0, 0).x, right = number.mapToItem(island, number.width, 0).x
+                compare(Math.round(left), 16)
+                compare(Math.round(island.width - right), 16)
+                verify(bar.width >= 0)
+                verify(right - left >= icon.width + number.width, island.width)
+                if (island.width < 290)
+                    ++seen
+                wait(16)
+            }
+            verify(seen > 2, seen)
+            compare(view.visible, false)
+            tryCompare(island, "width", island.sizes.mini.w)
+        }
+
         function test_notifications_take_the_closed_pills_place() {
             const { island } = make(null)
             tryCompare(island, "height", 32)

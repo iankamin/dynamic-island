@@ -22,14 +22,21 @@ Item {
     readonly property bool hasButtons: a.kind === "notification" && !!a.buttons && a.buttons.length > 0
 
     anchors.fill: parent
-    opacity: shown ? 1 : 0
-    visible: opacity > 0
-    Behavior on opacity {
+    // Fades in once the island has grown for it, and out as it shrinks back.
+    property real fade: shown ? 1 : 0
+    Behavior on fade {
         SequentialAnimation {
             PauseAnimation { duration: view.shown ? 90 : 0 }
             NumberAnimation { duration: view.shown ? 180 : 90 }
         }
     }
+    // A level keeps to the island's sides as it shrinks, towards the middle. Shrinking into
+    // something smaller than it can be, such as the micro island, it's gone before it would
+    // spill out past them.
+    readonly property real leastWidth: volumeRows.length > 0 ? 220 : a.kind === "volume" || a.kind === "brightness" ? 96 : 0
+    readonly property real room: leastWidth > 0 ? Math.max(0, Math.min(1, (width - leastWidth) / 40)) : 1
+    opacity: fade * room
+    visible: opacity > 0
 
     // Several outputs in use: a row for each, following it while the alert is up.
     readonly property var volumeRows: a.kind === "volume" && a.outputs && a.outputs.length > 1 ? a.outputs : []
@@ -115,14 +122,17 @@ Item {
         }
     }
 
-    Row {
+    // The icon on the left side and the number on the right, with the bar between them.
+    Item {
         objectName: "singleLevel"
         visible: view.volumeRows.length === 0 && (view.a.kind === "volume" || view.a.kind === "brightness")
         anchors.fill: parent
         anchors.leftMargin: 16
         anchors.rightMargin: 16
-        spacing: 10
         Kirigami.Icon {
+            id: levelIcon
+            objectName: "alertLevelIcon"
+            anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
             width: 16
             height: 16
@@ -132,8 +142,11 @@ Item {
             isMask: true
         }
         Rectangle {
+            objectName: "alertLevelBar"
             anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - 16 - levelText.width - 2 * parent.spacing
+            x: levelIcon.width + 10
+            width: Math.max(0, parent.width - x - levelText.width - 10)
+            visible: width > 0
             height: 6
             radius: 3
             color: palette.button
@@ -149,6 +162,7 @@ Item {
             id: levelText
             objectName: "alertLevelText"
             width: 28
+            anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             horizontalAlignment: Text.AlignRight
             text: Math.round(view.a.value || 0)
