@@ -467,6 +467,8 @@ Window {
 
     // Under the island, which grows out over it.
     EdgeGlow {
+        // Over the notifications' popups while they have the island's place.
+        z: island.displaced ? 3 : 0
         x: island.restingRect.x - 40
         width: island.restingRect.width + 80
         active: island.edgeGlow
@@ -616,13 +618,17 @@ Window {
         // The pill floats a little below the screen edge. Below notifications, everything floats.
         y: 6 * island.pillAmount + lowered
         displaced: stack.count > 0
-        lowered: displaced ? stack.lowest + 8 : 0
+        // Below the notifications: an alert, its menu or the tour. Closed, it goes up off the screen
+        // instead (offTop), and they come over the open panel.
+        readonly property bool belowNotifications: displaced && !closedMode && mode !== "open"
+        lowered: belowNotifications ? stack.lowest + 8 : 0
+        z: overNotifications ? 2 : 0
         // Only moves where it can be seen; the closed pill is folded away then.
         Behavior on lowered {
             enabled: !island.closedMode
             NumberAnimation { duration: 250; easing.type: Easing.OutCubic }
         }
-        pill: prefs.style.look === "pill" || (displaced && !closedMode)
+        pill: prefs.style.look === "pill" || belowNotifications
         palette.accent: prefs.style.accent
         player: source.player
         playerChoices: source.choices
@@ -831,15 +837,17 @@ Window {
         palette.button: island.theme.button
         palette.dark: island.theme.dark
         palette.accent: prefs.style.accent
-        // From the theme: reading the palette here is a binding loop.
-        fill: Qt.alpha(island.theme.window, island.fillOpacity)
+        // From the theme: reading the palette here is a binding loop. Solid over the open panel,
+        // which would show through.
+        fill: Qt.alpha(island.theme.window, island.open ? 1 : island.fillOpacity)
         edge: island.lightLook ? Qt.rgba(0, 0, 0, 0.14) : "transparent"
         pill: prefs.style.look === "pill"
         earSize: prefs.shape.ears
-        home: Qt.size(island.restingRect.width, island.barHeight)
+        home: island.mini ? Qt.size(island.sizes.mini.w, island.sizes.mini.h) : Qt.size(island.restingRect.width, island.barHeight)
         usualTime: root.hosting ? root.host.popupTimeout : 5000
         showTimeLeft: !root.hosting || root.host.showTimeLeft
-        away: island.open
+        // Over the island, the open panel too.
+        away: false
         onMoved: Qt.callLater(root.updateInputRegion)
         onClicked: id => {
             root.markRead(id)

@@ -291,27 +291,28 @@ Item {
     // A full-screen app hides it in its own way, without the edge.
     readonly property bool dodging: dodge && !coveredByFullScreen && L.windowBehind(windowsBehind, restingRect)
     // What waiting at the edge brings it out from: "window" (one behind it), "fullScreen" (an app,
-    // when that's on) or "" when the edge does nothing. Each time it changes, it starts hidden again.
-    readonly property string hiddenBy: coveredByFullScreen ? (fullScreenEdge ? "fullScreen" : "") : dodging ? "window" : ""
+    // when that's on), "notifications" (their popups, which have its place) or "" when the edge
+    // does nothing. Each time it changes, it starts hidden again.
+    readonly property string hiddenBy: coveredByFullScreen ? (fullScreenEdge ? "fullScreen" : "") : dodging ? "window" : displaced ? "notifications" : ""
     onHiddenByChanged: revealed = false
     readonly property bool pointerAtEdge: edgeX >= restingRect.x && edgeX <= restingRect.x + restingRect.width
     // Main.qml draws the glow: it's outside the hidden pill. From the ultra-compact layout, the
     // island grows out when the wait is over.
-    readonly property bool edgeGlow: hiddenBy !== "" && away && pointerAtEdge
+    readonly property bool edgeGlow: hiddenBy !== "" && (away || offTop) && pointerAtEdge
     // A window is behind it, and it's keeping out of the way.
     readonly property bool hiddenByWindow: dodging && !revealed && !lingering && !showingSwitch
     // The ultra-compact layout: just the time, and the mic and camera dots while they're in use, as
     // small as that allows, in place of folding away behind a window. It takes no clicks (inputRect),
-    // so they go to the window behind it. Never over a full-screen app, nor while notifications
-    // take the top of the screen.
-    readonly property bool mini: miniWhenHidden && hiddenByWindow && !displaced && closedMode && !previewGlances
+    // so they go to the window behind it. Never over a full-screen app. Like the idle island, it goes
+    // up off the screen while notifications' popups have its place (offTop).
+    readonly property bool mini: miniWhenHidden && hiddenByWindow && closedMode && !previewGlances
     // Folded away, or in the ultra-compact layout.
     readonly property bool away: tucked || mini
-    // As the ultra-compact layout, it fades while the pointer is over it, so what's behind it can be
-    // seen and clicked. Not at the edge, which brings the island out instead, nor while the pointer
+    // As the ultra-compact layout, it goes up off the screen while the pointer is over it, so what's
+    // behind it can be seen and clicked. Not at the edge, which brings the island out instead, nor while the pointer
     // only passes over it on the way there.
     readonly property bool miniPointedAt: mini && !pointerAtEdge && L.pointIn(pointer, Qt.rect(x, y, width, height), 6)
-    // Once it has faded, it stays away while the pointer is anywhere in a wider zone around it:
+    // Once it has gone up, it stays away while the pointer is anywhere in a wider zone around it:
     // half its width further out to each side and below. It comes back when the pointer leaves
     // the zone, or touches the screen edge, which brings the island out after the wait too.
     readonly property rect miniZone: Qt.rect(x - width / 2, y, width * 2, height + width / 2)
@@ -323,8 +324,6 @@ Item {
         running: island.miniPointedAt && !island.miniFaded
         onTriggered: island.miniFaded = true
     }
-    opacity: miniFaded ? 0 : 1
-    Behavior on opacity { NumberAnimation { duration: 150 } }
     // Going from it to the idle island, its time moves to the idle time's place as the island grows,
     // instead of fading out and in again there. timeMove goes from 0 to 1 on the way; timeFrom is
     // where it started, in the island's parent.
@@ -852,8 +851,19 @@ Item {
     property real sliverWidth: 120
     readonly property bool closedMode: mode === "idle" || mode === "compact" || mode === "peek"
     // A preview brings it out.
-    readonly property bool tucked: ((coveredByFullScreen && !(fullScreenEdge && revealed)) || displaced || (hiddenByWindow && !miniWhenHidden))
+    readonly property bool tucked: ((coveredByFullScreen && !(fullScreenEdge && revealed)) || (hiddenByWindow && !miniWhenHidden))
                                    && closedMode && !previewGlances
+    // Notifications' popups have its place: it goes up off the screen as it is, and comes back down
+    // when they've gone, or when waiting at the edge brings it out over them.
+    readonly property bool offTop: displaced && closedMode && !revealed && !previewGlances
+    // So does the micro island while the pointer is on it (miniFaded), out of the way of what's behind.
+    property real lift: offTop || miniFaded ? 1 : 0
+    Behavior on lift { NumberAnimation { duration: 260; easing.type: Easing.InOutCubic } }
+    // How far up it is, as drawn: past the screen's top edge when it's all the way up.
+    readonly property real liftY: lift * (y + height + 8)
+    transform: Translate { y: -island.liftY }
+    // Brought out at the edge over the notifications' popups, in their place: Main.qml puts it in front of them.
+    readonly property bool overNotifications: displaced && revealed && closedMode
     // A closing alert can be gone before the mode changes; the size is worked out again when it does.
     readonly property var size: mode === "alert" ? (alert !== null ? L.alertSize(alert.kind, barHeight, cornerRadius, alert) : sizes.idle)
                               : tucked ? { w: sliverWidth, h: 0, r: 6 }
@@ -863,11 +873,11 @@ Item {
     // and while the edge glows to bring it out.
     readonly property bool wantsFront: coveredByFullScreen && (open || alert !== null || height > 0.5 || edgeGlow)
     // Where the island is drawn in its parent, and its outline there, for the blur behind it (InputRegion).
-    readonly property rect shapeRect: Qt.rect(x, y, width, height)
+    readonly property rect shapeRect: Qt.rect(x, y - liftY, width, height)
     readonly property var outline: ({ rect: shapeRect, radius: notch.r, ear: notch.ear, topR: notch.topR })
     // Where it takes clicks; the window's input region must track position too, not just size.
     // None as the ultra-compact layout (a mask can't be empty, so a pixel at its corner, as folded away).
-    readonly property rect inputRect: mini ? Qt.rect(x, y, 0, 0) : shapeRect
+    readonly property rect inputRect: mini ? Qt.rect(x, y - liftY, 0, 0) : shapeRect
     // Whether what's behind it is blurred (Main.qml), when that's on: not once it has faded.
     readonly property bool blurShows: height > 0.5 && !miniFaded
 

@@ -130,28 +130,63 @@ Item {
             const { island } = make(null)
             tryCompare(island, "height", 32)
             const rest = island.restingRect
+            // It goes up off the screen as it is, not folded away.
             island.displaced = true
-            island.lowered = 92
-            compare(island.tucked, true)
-            tryCompare(island, "height", 0)
+            verify(island.offTop)
+            compare(island.tucked, false)
+            tryCompare(island, "lift", 1)
+            compare(island.height, 32)
+            verify(island.shapeRect.y + island.shapeRect.height < 0, island.shapeRect.y)
+            compare(island.inputRect, island.shapeRect)
             // Where it belongs doesn't move with it: that decides what's behind it.
-            island.y = 20 + 92
             compare(island.restingRect, rest)
             // Other alerts still come out, and the panel still opens.
             island.showAlert({ kind: "volume", value: 40, muted: false }, 400)
-            compare(island.tucked, false)
-            tryCompare(island, "height", 32)
+            compare(island.offTop, false)
+            tryCompare(island, "lift", 0)
             tryCompare(island, "mode", "idle", 2000)
-            tryCompare(island, "height", 0)
+            tryCompare(island, "lift", 1)
             island.open = true
-            compare(island.tucked, false)
+            compare(island.offTop, false)
+            tryCompare(island, "lift", 0)
             tryVerify(() => island.height > 300)
             island.open = false
-            tryCompare(island, "height", 0)
+            tryCompare(island, "lift", 1)
+            // When they've gone, it comes back down.
             island.displaced = false
-            island.lowered = 0
-            island.y = 20
+            tryCompare(island, "lift", 0)
+            compare(island.shapeRect.y, island.y)
+        }
+
+        function test_edge_brings_the_island_out_over_notifications() {
+            const { island } = make(null)
+            island.revealDelay = 300
             tryCompare(island, "height", 32)
+            island.displaced = true
+            compare(island.hiddenBy, "notifications")
+            tryCompare(island, "lift", 1)
+            compare(island.overNotifications, false)
+            // Waiting at the edge brings it back down, in front of them.
+            island.edgeX = middleOf(island)
+            verify(island.edgeGlow)
+            tryCompare(island, "revealed", true, 1000)
+            compare(island.offTop, false)
+            verify(island.overNotifications)
+            tryCompare(island, "lift", 0)
+            // Once the pointer has gone, it goes up again.
+            island.edgeX = -1
+            tryCompare(island, "offTop", true, 1500)
+            compare(island.overNotifications, false)
+            tryCompare(island, "lift", 1)
+            // When they're gone, it's simply back, and starts away next time.
+            island.edgeX = middleOf(island)
+            tryCompare(island, "revealed", true, 1000)
+            island.displaced = false
+            compare(island.revealed, false)
+            compare(island.offTop, false)
+            island.edgeX = -1
+            island.displaced = true
+            compare(island.offTop, true)
         }
 
         function test_do_not_disturb_alert() {
@@ -2483,40 +2518,42 @@ Item {
             compare(island.inputRect.height, 0)
             compare(island.shapeRect.width, island.width)
             verify(island.blurShows)
-            // Pointing at it fades it after a moment, with nothing blurred behind it then.
+            // Pointing at it sends it up off the screen after a moment, as it is, with nothing blurred behind it then.
             island.pointer = Qt.point(island.x + island.width / 2, island.y + 4)
             verify(island.miniPointedAt)
-            tryCompare(island, "opacity", 0)
+            tryCompare(island, "lift", 1)
+            compare(island.opacity, 1)
+            verify(island.shapeRect.y + island.shapeRect.height < 0)
             compare(island.blurShows, false)
             // It stays away while the pointer is in a zone half its width further out each side and below.
             island.pointer = Qt.point(island.x + island.width * 1.4, island.y + 4)
             compare(island.miniPointedAt, false)
             verify(island.miniInZone)
             wait(400)
-            compare(island.opacity, 0)
+            compare(island.lift, 1)
             island.pointer = Qt.point(island.x - island.width * 0.4, island.y + island.height + island.width * 0.4)
             wait(300)
-            compare(island.opacity, 0)
+            compare(island.lift, 1)
             // Out of the zone, it comes back.
             island.pointer = Qt.point(island.x + island.width * 1.6, island.y + 4)
             compare(island.miniInZone, false)
-            tryCompare(island, "opacity", 1)
+            tryCompare(island, "lift", 0)
             verify(island.blurShows)
             // Coming into the zone doesn't fade it: only pointing at it does.
             island.pointer = Qt.point(island.x + island.width * 1.3, island.y + 4)
             wait(400)
-            compare(island.opacity, 1)
+            compare(island.lift, 0)
             // Faded, touching the screen edge brings it back.
             island.pointer = Qt.point(island.x + island.width / 2, island.y + 4)
-            tryCompare(island, "opacity", 0)
+            tryCompare(island, "lift", 1)
             island.revealDelay = 5000
             island.edgeX = middleOf(island)
             island.pointer = Qt.point(island.x + island.width / 2, island.y)
             verify(island.pointerAtEdge)
-            tryCompare(island, "opacity", 1)
+            tryCompare(island, "lift", 0)
             island.edgeX = -1
             island.pointer = Qt.point(island.x + island.width + 50, island.y + 4)
-            tryCompare(island, "opacity", 1)
+            tryCompare(island, "lift", 0)
             // At the edge it doesn't fade: it grows into the idle island.
             island.revealDelay = 300
             island.pointer = Qt.point(island.x + island.width / 2, island.y)
@@ -2524,7 +2561,7 @@ Item {
             verify(island.edgeGlow)
             compare(island.miniPointedAt, false)
             wait(200)
-            compare(island.opacity, 1)
+            compare(island.lift, 0)
             tryCompare(island, "revealed", true, 1000)
             compare(island.mini, false)
             compare(island.inputRect, island.shapeRect)
@@ -2533,15 +2570,24 @@ Item {
             island.edgeX = -1
             island.pointer = Qt.point(-1, -1)
             tryCompare(island, "mini", true, 1500)
-            // Not over a full-screen app, nor while notifications take the top.
+            // Not over a full-screen app.
             island.coveredByFullScreen = true
             compare(island.mini, false)
             compare(island.tucked, true)
             island.coveredByFullScreen = false
+            tryVerify(() => !island.timeMoving, 1000)
+            tryCompare(island, "height", island.sizes.mini.h)
+            // With notifications up it goes up off the screen as it is, and comes back down after.
             island.displaced = true
-            compare(island.mini, false)
+            compare(island.mini, true)
+            compare(island.tucked, false)
+            compare(island.timeMoving, false)
+            verify(island.offTop)
+            tryCompare(island, "lift", 1)
+            compare(island.height, island.sizes.mini.h)
             island.displaced = false
             compare(island.mini, true)
+            tryCompare(island, "lift", 0)
         }
 
         function test_time_moves_from_the_mini_island_to_its_idle_place() {

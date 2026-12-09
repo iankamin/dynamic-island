@@ -1422,7 +1422,7 @@ QQC.ApplicationWindow {
                     Hint {
                         Layout.leftMargin: Kirigami.Units.gridUnit
                         enabled: win.prefs.behaviour.dodgeWindows
-                        text: "The island shrinks to just the time, or an animation, and the mic and camera dots while they're in use. Pointing at it fades it away, so you can click what's behind it; waiting at the edge above it grows it back into the island. It doesn't show over full-screen apps."
+                        text: "The island shrinks to just the time, or an animation, and the mic and camera dots while they're in use. Pointing at it sends it up off the screen, so you can click what's behind it; waiting at the edge above it grows it back into the island. It doesn't show over full-screen apps."
                     }
                     QQC.CheckBox {
                         objectName: "fullScreenEdge"
