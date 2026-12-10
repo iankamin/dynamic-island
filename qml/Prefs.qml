@@ -11,7 +11,7 @@ QtObject {
         style: { look: "notch", accent: "#0a84ff", coverTint: true, liveBars: true, theme: "dark", translucent: false, color: "", opacity: -1 },
         shape: { height: 32, idleWidth: 180, compactWidth: 260, radius: 12, ears: 8 },
         behaviour: { activityPills: true, cycleSeconds: 6, swipeHoldSeconds: 15, pausedMinutes: 5, openOnHover: false, coverLookup: true, lyrics: true, pillLyrics: true, lyricSourcesOff: [],
-                     closeOnFocusLost: false, plasmaClipboard: true, idleScroll: true, dodgeWindows: false, miniWhenHidden: false, miniShows: "time", fullScreenEdge: false, revealDelay: 300, terminal: "" },
+                     closeOnFocusLost: false, plasmaClipboard: true, idleScroll: true, hideOverride: false, debugLog: false, dodgeWindows: false, miniWhenHidden: false, miniShows: "time", miniApproach: 20, miniRetreat: 60, miniLinked: false, fullScreenEdge: false, revealDelay: 300, terminal: "" },
         weather: { city: "", latitude: 0, longitude: 0, fahrenheit: false },
         quickButtons: { hidden: [], order: "" },
         panel: { time: true, date: true, pages: "", pagesOff: ["updates"] },
@@ -66,12 +66,22 @@ QtObject {
         property bool plasmaClipboard: prefs.defaults.behaviour.plasmaClipboard
         // Scrolling on the idle pill changes the volume.
         property bool idleScroll: prefs.defaults.behaviour.idleScroll
+        // Scrolling up on an override puts it away, showing the glances; down brings it back.
+        property bool hideOverride: prefs.defaults.behaviour.hideOverride
+        // Troubleshooting: what the island does, written to its log.
+        property bool debugLog: prefs.defaults.behaviour.debugLog
         // Hide while a window is behind the island; waiting this long (ms) at the edge above it brings it out.
         property bool dodgeWindows: prefs.defaults.behaviour.dodgeWindows
         // While it's hidden behind a window, show a small island with the time and the mic and camera dots.
         property bool miniWhenHidden: prefs.defaults.behaviour.miniWhenHidden
         // What it shows: "time", or an animation as for the idle island ("builtin:cat", or a file URL).
         property string miniShows: prefs.defaults.behaviour.miniShows
+        // How near the pointer comes (px) before it goes up out of the way, and how far it then
+        // goes (px) before it comes back down.
+        property int miniApproach: prefs.defaults.behaviour.miniApproach
+        property int miniRetreat: prefs.defaults.behaviour.miniRetreat
+        // The two kept the same, moving together.
+        property bool miniLinked: prefs.defaults.behaviour.miniLinked
         // Over a full-screen app, waiting at the edge above it brings it out too.
         property bool fullScreenEdge: prefs.defaults.behaviour.fullScreenEdge
         property int revealDelay: prefs.defaults.behaviour.revealDelay

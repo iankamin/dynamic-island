@@ -78,7 +78,12 @@ Item {
     property color coverTint: "transparent"
     readonly property color musicTint: coverTinted ? coverTint : palette.accent
     Behavior on coverTint { ColorAnimation { duration: 400 } }
+    // The timer the island shows: of several, the one that ends first (TimersModel.soonest).
     property var timer: null
+    // TimersModel: how many there are, and the list on hover; null with only `timer`.
+    property var timers: null
+    readonly property int timerCount: timers ? timers.count : (timerActive ? 1 : 0)
+    readonly property int timerRows: Math.min(timerCount, 4)
     property var weather: null
     property var calendar: null
     property var sound: null
@@ -227,14 +232,28 @@ Item {
         id: updateCount
         property string name
         property int count: 0
+        // Yellow, glowing: the island's own new version is among them.
+        property bool glow: false
         anchors.verticalCenter: parent ? parent.verticalCenter : undefined
         width: updateCountText.implicitWidth
         height: island.chipHeight
+        MultiEffect {
+            objectName: updateCount.name + "Glow"
+            visible: updateCount.glow && GraphicsInfo.api !== GraphicsInfo.Software
+            source: updateCountText
+            anchors.fill: updateCountText
+            shadowEnabled: true
+            shadowColor: L.SELF_UPDATE_COLOR
+            shadowBlur: 0.8
+            shadowScale: 1.1
+            shadowHorizontalOffset: 0
+            shadowVerticalOffset: 0
+        }
         PillText {
             id: updateCountText
             objectName: updateCount.name
             text: updateCount.count || (island.previewGlances ? "0" : "")
-            color: palette.windowText
+            color: updateCount.glow ? L.SELF_UPDATE_COLOR : palette.windowText
             font.weight: Font.DemiBold
             font.features: { "tnum": 1 }
         }
@@ -285,7 +304,7 @@ Item {
         const w = !activityPills && activities.length > 0 ? sizes.compact.w : sizes.idle.w
         // From the parent's middle, where Main.qml centres it: its own x wavers while it changes size.
         const middle = parent ? parent.width / 2 : x + width / 2
-        const shifted = w === sizes.idle.w && (activityPills || activities.length === 0) ? idleShift : 0
+        const shifted = w === sizes.idle.w && (activityPills || activities.length === 0) ? idleShiftNow : 0
         return Qt.rect(Math.round(middle + shifted - w / 2), y - lowered, w, barHeight)
     }
     // A full-screen app hides it in its own way, without the edge.
@@ -311,13 +330,16 @@ Item {
     // As the ultra-compact layout, it goes up off the screen while the pointer is over it, so what's
     // behind it can be seen and clicked. Not at the edge, which brings the island out instead, nor while the pointer
     // only passes over it on the way there.
-    // Within 20 px of it counts.
-    readonly property bool miniPointedAt: mini && !pointerAtEdge && L.pointIn(pointer, Qt.rect(x, y, width, height), 20)
+    // Within miniApproach of it counts.
+    property real miniApproach: 20
+    readonly property bool miniPointedAt: mini && !pointerAtEdge && L.pointIn(pointer, Qt.rect(x, y, width, height), miniApproach)
     // Once it has gone up, it stays away while the pointer is anywhere in a wider zone around it:
-    // miniZoneMargin further out in every direction. It comes back when the pointer leaves the
+    // miniRetreat further out in every direction, and never less than what sent it up, or it
+    // would come straight back and go again. It comes back when the pointer leaves the
     // zone, or touches the screen edge, which brings the island out after the wait too. KWin's
     // script (dodge.js, POINTER_BAND) follows the pointer deep enough for it.
-    readonly property real miniZoneMargin: 60
+    property real miniRetreat: 60
+    readonly property real miniZoneMargin: Math.max(miniRetreat, miniApproach)
     readonly property rect miniZone: Qt.rect(x - miniZoneMargin, y - miniZoneMargin, width + 2 * miniZoneMargin, height + 2 * miniZoneMargin)
     readonly property bool miniInZone: mini && !pointerAtEdge && L.pointIn(pointer, miniZone, 0)
     property bool miniFaded: false
@@ -335,6 +357,7 @@ Item {
     readonly property string timeSection: ["left", "center", "right"].find(k => shownGlances[k].includes("time")) || ""
     property real timeMove: 1
     readonly property bool timeMoving: timeMove < 1
+    onTimeMovingChanged: if (!timeMoving) changeOverCheck()
     // Into the ultra-compact layout, or out of it.
     property bool timeShrinking: false
     property point timeFrom: Qt.point(0, 0)
@@ -342,31 +365,383 @@ Item {
     property point timeInRow: Qt.point(0, 0)
     // The sides keep to their side of the time while it moves, and while the small layout shows
     // (the idle island fades out after the time has arrived).
-    readonly property bool timeLocked: timeMoving || mini
+    readonly property bool timeLocked: timeMoving || shownMini
     // Where the moving time is, in the island, and where the sides stop beside what goes along with
     // it. They fade out on the way there (TimeSide), so half of something never reads as part of the time.
-    readonly property real flyerX: timeFlyer.x - x
+    readonly property real flyerX: flyerParentX - x
     readonly property real timeEdgeLeft: timeSection === "center" ? centerClip.x + glanceRow.x : flyerX
     readonly property real timeEdgeRight: timeSection === "center" ? centerClip.x + glanceRow.x + glanceRow.width : flyerX + timeFlyer.width
+    // ── Changing over to or from an override ──
+    // Every override comes and goes the same way, from or to the glances, the micro island or
+    // another override: what's there goes up out of view while the island changes straight to its
+    // new size; once it has gone and the island is 80% of the way there, the new content comes
+    // down from the top. What goes up is a picture of it (changeGhost), taken just before: the
+    // island itself already shows the new content, held out of view above until then. The glances
+    // to the micro island and back move the time instead (onMiniChanged), as does a desktop switch
+    // with the pager among the glances, which is no override.
+    property var shownGlance: ({ kind: "none" })
+    property bool shownMini: false
+    // An override, or a flash of the Activity or desktop: anything but the glances themselves.
+    function overriding(g) {
+        return glancesShown && !!g && g.kind !== "clock" && g.kind !== "none"
+    }
+    function glanceKey(g) {
+        return overriding(g) ? g.kind + (g.kind === "todo" ? ":" + g.id : "") : "glances"
+    }
+    readonly property bool overridingNow: overriding(shownGlance)
+    // How long what goes takes to go up; and the micro island's time to shrink and fade away.
+    property int changeOutTime: 220
+    property int timeShrinkTime: 120
+    // "settle" while it waits to know what should show, everything as it is; "capture" while the
+    // picture of what's there is taken, "out" while it goes up and the island changes size, "in"
+    // while the new content comes down; "intoMini" from an override into the micro island.
+    property string changePhase: ""
+    // "idle" or "mini": the layout that goes, and the one that comes.
+    property string leaving: ""
+    property string arriving: ""
+    // The picture's way up, and the new content's way down, 0 to 1.
+    property real contentOut: 0
+    property real contentIn: 1
+    // Where the island was when the picture was taken, in its parent: the picture stays there on
+    // the screen as the island changes size around it.
+    property real ghostFromX: 0
+    // How far one of the two layouts is moved. What goes is out of view above, its picture going
+    // up in its place; what comes waits there, then comes down. Nothing on the island ever shows
+    // itself moving up.
+    function riseOf(layer) {
+        if (changePhase === "" || changePhase === "capture" || changePhase === "settle")
+            return 0
+        // Into the micro island: its time comes down from the top; the override is its picture's.
+        if (changePhase === "intoMini")
+            return layer === "mini" ? -barHeight * (1 - contentIn) : -barHeight
+        // Out of it: the override in place, drawn as its two sides (outOfMiniLeft and Right).
+        if (changePhase === "outOfMini")
+            return layer === "mini" ? -barHeight : 0
+        if (layer === arriving)
+            return changePhase === "in" ? -barHeight * (1 - contentIn) : -barHeight
+        return layer === leaving ? -barHeight : 0
+    }
+    function showNow() {
+        shownGlance = wantedGlance
+        shownMini = mini
+    }
+    onWantedGlanceChanged: changeOverCheck()
+    Component.onCompleted: showNow()
+    // What it takes to show what's wanted: "none" (it's what shows), "now" (with no change-over:
+    // nothing is involved, or nothing shows), or "changeOver".
+    function changeNeeded() {
+        if (mini === shownMini && glanceKey(wantedGlance) === glanceKey(shownGlance))
+            return "none"
+        const involved = overriding(wantedGlance) || overriding(shownGlance)
+        if (!involved || mode !== "idle" || tucked || offTop || height < 0.5 || (mini && shownMini))
+            return "now"
+        return "changeOver"
+    }
+    function changeOverCheck() {
+        // On the way, what's latest is taken up as it goes out, and checked again at the end;
+        // while the time moves to or from the micro island, once it's there.
+        if (changePhase !== "" || timeMoving)
+            return
+        const needed = changeNeeded()
+        if (needed === "none")
+            shownGlance = wantedGlance
+        else if (needed === "now")
+            showNow()
+        else {
+            // A moment's wait first, everything as it is (debounce): what should show may still be
+            // changing, as with a desktop switch that brings the island out and the Activity's
+            // flash just after. Then what's wanted by then.
+            settleFirst()
+        }
+    }
+    // Waiting, the pointer counts as on the island where it is now, until it has settled again.
+    function settleFirst() {
+        holdHover()
+        changePhase = "settle"
+        settlePause.restart()
+    }
+    // Done: on to what's wanted by now, straight into the next wait if that's another change-over,
+    // so it's never settled in between.
+    function finishChangeOver() {
+        leaving = ""
+        arriving = ""
+        const needed = changeNeeded()
+        if (needed === "changeOver" && !timeMoving) {
+            settleFirst()
+            return
+        }
+        changePhase = ""
+        if (needed === "none")
+            shownGlance = wantedGlance
+        else if (needed === "now" && !timeMoving)
+            showNow()
+    }
+    property int settleTime: 100
+    Timer {
+        id: settlePause
+        interval: island.settleTime
+        onTriggered: {
+            if (island.changePhase !== "settle")
+                return
+            island.changePhase = ""
+            const needed = island.changeNeeded()
+            if (needed === "none")
+                island.shownGlance = island.wantedGlance
+            else if (needed === "now")
+                island.showNow()
+            else
+                island.beginChangeOver()
+        }
+    }
+    // ── New notifications, moving rather than going and coming ──
+    // Changing over between two things that both show it, the new notifications' chip doesn't go
+    // up with what's there and come down with what comes: a copy of it moves from where it was to
+    // where it is now, as the time does to and from the micro island.
+    property Item historyChipItem: null
+    property bool chipHidden: false
+    property bool chipFlying: false
+    property point chipFrom: Qt.point(0, 0)
+    property real chipTargetX: 0
+    property real chipFlight: 0
+    // Which part of the island it keeps to where it's going (0 its left edge, 0.5 its middle, 1 its
+    // right edge), and how far from that.
+    property real chipAnchor: 1
+    property real chipOffset: 0
+    // Whether it shows with g, in the micro island or not.
+    function chipShowsFor(g, inMini) {
+        return glancesShown && !inMini && newNotifications > 0 && glances.notifications !== false
+               && !!g && g.kind !== "activity" && g.kind !== "desktopSwitch"
+    }
+    function startChipFlight() {
+        if (!historyChipItem || !historyChipItem.visible || !chipShowsFor(shownGlance, shownMini) || !chipShowsFor(wantedGlance, mini))
+            return
+        chipFrom = historyChipItem.mapToItem(parent, 0, 0)
+        chipTargetX = chipFrom.x
+        chipFlight = 0
+        chipHidden = true
+        chipFlying = true
+    }
+    NumberAnimation {
+        id: chipMover
+        target: island
+        property: "chipFlight"
+        from: 0
+        to: 1
+        duration: 350
+        easing.type: Easing.OutCubic
+        onFinished: {
+            island.chipFlying = false
+            island.chipHidden = false
+        }
+    }
+    // Where it's going, followed as the island changes size around it.
+    FrameAnimation {
+        running: island.chipFlying && island.changePhase !== "settle" && island.changePhase !== "capture"
+        onTriggered: island.chipTargetX = island.x + island.width * island.chipAnchor + island.chipOffset
+    }
+
+    function beginChangeOver() {
+        leaving = shownMini ? "mini" : "idle"
+        arriving = mini ? "mini" : "idle"
+        // Before the picture: the chip isn't in it if it moves on its own.
+        startChipFlight()
+        const layer = leaving === "mini" ? miniSlide : idleSlide
+        ghostFrom = layer
+        changeGhost.width = layer.width
+        changeGhost.height = layer.height
+        ghostFromX = x
+        changePhase = "capture"
+        const taking = ++ghostTake
+        const grabbed = layer.grabToImage(result => {
+            if (taking !== island.ghostTake)
+                return
+            // Kept, or the picture's address stops working.
+            island.ghostGrab = result
+            changeGhost.source = result.url
+            island.changeOut()
+        })
+        // Without a picture, it goes on a moment later all the same.
+        if (!grabbed)
+            changeOut()
+        else
+            captureWait.restart()
+    }
+    // The layout the picture is of, and the picture itself.
+    property Item ghostFrom: null
+    property var ghostGrab: null
+    property int ghostTake: 0
+    Timer {
+        id: captureWait
+        interval: 100
+        onTriggered: island.changeOut()
+    }
+    function changeOut() {
+        if (changePhase !== "capture")
+            return
+        captureWait.stop()
+        holdHover()
+        contentOut = 0
+        contentIn = 0
+        arriving = mini ? "mini" : "idle"
+        openFrom = Qt.size(width, height)
+        // An override going into the micro island goes as the idle island's sides do: its time
+        // comes down from the top in the middle, and what was on either side of it closes in with
+        // the island's edges and goes behind it (intoMini).
+        const intoMini = leaving === "idle" && mini && overriding(shownGlance)
+        // And out of it to an override, as the idle island's sides come out: the override comes out
+        // from behind the time with the island's edges, and the time, which no override shows,
+        // shrinks and fades away where it is (outOfMini).
+        const outOfMini = leaving === "mini" && !mini && overriding(wantedGlance)
+        if (outOfMini) {
+            ghostTimeLeft = miniRow.x
+            ghostTimeRight = miniRow.x + miniRow.width
+        }
+        // From here on, the new content, and with it the new size: laid out now, so it heads
+        // straight there, not first to where the old rows would put it.
+        showNow()
+        relayoutRows()
+        if (chipFlying) {
+            // Where it's going, from the edge (or the middle) of the island its section keeps to:
+            // that's followed as the island changes size, not the rows, which can still shift.
+            chipAnchor = notificationsAt === "left" ? 0 : notificationsAt === "right" ? 1 : 0.5
+            chipOffset = historyChipItem ? historyChipItem.mapToItem(island, 0, 0).x - width * chipAnchor : chipFrom.x - x
+            chipTargetX = x + width * chipAnchor + chipOffset
+            chipMover.restart()
+        }
+        if (intoMini) {
+            changePhase = "intoMini"
+            timeComingDown.restart()
+            return
+        }
+        if (outOfMini) {
+            holeClosing = 0
+            changePhase = "outOfMini"
+            goingUp.restart()
+            return
+        }
+        changePhase = "out"
+        goingUp.restart()
+    }
+    // Out of the micro island: where its time was, in the island now (it stays where it was on the
+    // screen), which the override's two sides show either side of; once the time has gone up, the
+    // gap closes from both sides.
+    property real ghostTimeLeft: 0
+    property real ghostTimeRight: 0
+    property real holeClosing: 0
+    readonly property real holeMiddle: (ghostFromX - x) + (ghostTimeLeft + ghostTimeRight) / 2
+    readonly property real holeLeft: holeMiddle - ((ghostTimeRight - ghostTimeLeft) / 2) * (1 - holeClosing)
+    readonly property real holeRight: holeMiddle + ((ghostTimeRight - ghostTimeLeft) / 2) * (1 - holeClosing)
+    NumberAnimation {
+        id: holeCloser
+        target: island
+        property: "holeClosing"
+        from: 0
+        to: 1
+        duration: 160
+        easing.type: Easing.OutCubic
+        onFinished: island.outOfMiniDone()
+    }
+    function outOfMiniDone() {
+        if (changePhase === "outOfMini" && holeClosing >= 1 && sizeSettled)
+            finishChangeOver()
+    }
+    NumberAnimation {
+        id: timeComingDown
+        target: island
+        property: "contentIn"
+        from: 0
+        to: 1
+        duration: 260
+        easing.type: Easing.OutCubic
+        onFinished: island.intoMiniDone()
+    }
+    // Done once the time is down and the island is the micro island's size.
+    function intoMiniDone() {
+        if (changePhase === "intoMini" && !timeComingDown.running && sizeSettled)
+            finishChangeOver()
+    }
+    // Where the micro island's content is in the island, which what was on either side closes in on.
+    readonly property real miniLeftEdge: miniRow.x
+    readonly property real miniRightEdge: miniRow.x + miniRow.width
+    NumberAnimation {
+        id: goingUp
+        target: island
+        property: "contentOut"
+        from: 0
+        to: 1
+        // Out of the micro island, the time shrinks and fades quickly, most of it at once.
+        duration: island.changePhase === "outOfMini" ? island.timeShrinkTime : island.changeOutTime
+        easing.type: island.changePhase === "outOfMini" ? Easing.OutCubic : Easing.InCubic
+        onFinished: {
+            if (island.changePhase === "outOfMini")
+                holeCloser.restart()
+            else
+                island.comeDownWhenReady()
+        }
+    }
+    // Its size settled: no longer changing, past the spring's overshoot too.
+    readonly property bool sizeSettled: !widthAnimation.running && !heightAnimation.running
+                                        && Math.abs(width - size.w) < 0.5 && Math.abs(height - size.h) < 0.5
+    // The size it changes from, and how far it has come to its new size: 0 to 1, past 1 in the
+    // spring's overshoot.
+    property size openFrom: Qt.size(0, 0)
+    readonly property real openProgress: {
+        const dw = size.w - openFrom.width, dh = size.h - openFrom.height
+        const pw = Math.abs(dw) < 0.5 ? 1 : (width - openFrom.width) / dw
+        const ph = Math.abs(dh) < 0.5 ? 1 : (height - openFrom.height) / dh
+        return Math.min(pw, ph)
+    }
+    // A moment later, not while the size is being worked out: coming down changes the phase.
+    onSizeSettledChanged: {
+        if (changePhase === "out")
+            Qt.callLater(comeDownWhenReady)
+        else if (changePhase === "intoMini")
+            Qt.callLater(intoMiniDone)
+        else if (changePhase === "outOfMini")
+            Qt.callLater(outOfMiniDone)
+    }
+    onOpenProgressChanged: if (changePhase === "out") Qt.callLater(comeDownWhenReady)
+    function comeDownWhenReady() {
+        if (changePhase === "out" && contentOut >= 1 && (openProgress >= 0.8 || sizeSettled) && !dropIn.running)
+            dropIn.start()
+    }
+    function relayoutRows() {
+        for (const row of [leftSection, centerSection, rightSection, todoRow, leftRow, glanceRow, rightRow])
+            row.forceLayout()
+    }
+    SequentialAnimation {
+        id: dropIn
+        ScriptAction { script: island.changePhase = "in" }
+        NumberAnimation { target: island; property: "contentIn"; from: 0; to: 1; duration: 260; easing.type: Easing.OutCubic }
+        ScriptAction { script: island.finishChangeOver() }
+    }
+
     onMiniChanged: {
+        if (mini)
+            bringOverrideBack()
+        // With an override showing, or about to, the micro island's switch is a change-over (above),
+        // not the time moving: into it from one that shows, out of it to one that will.
+        if (changePhase !== "" || (mini ? overriding(shownGlance) : overriding(wantedGlance))) {
+            changeOverCheck()
+            return
+        }
         // Turning back on the way, it goes back from where it is.
-        const from = timeMoving ? Qt.point(timeFlyer.x, timeFlyer.y) : null
+        const from = timeMoving ? Qt.point(flyerParentX, flyerParentY) : null
         timeMover.stop()
         timeMove = 1
-        if (mode !== "idle" || timeSection === "" || !idleTime || !parent)
+        // Where the time is, measured before the layout changes: once it's the micro island's, the
+        // idle time's row keeps to the moving time, wherever that last was.
+        if (mode !== "idle" || timeSection === "" || !idleTime || !parent || (mini && !from && height < barHeight / 2)) {
+            // Not from the idle island as it was showing, such as from folded away: no moving time.
+            shownMini = mini
             return
-        if (from) {
-            timeFrom = from
-        } else if (mini) {
-            // Only from the idle island as it was showing, not from folded away.
-            if (height < barHeight / 2)
-                return
-            timeFrom = idleTime.mapToItem(parent, 0, 0)
-        } else {
-            timeFrom = miniTime.mapToItem(parent, 0, 0)
         }
-        timeShrinking = mini
+        timeFrom = from ? from : mini ? idleTime.mapToItem(parent, 0, 0) : miniTime.mapToItem(parent, 0, 0)
         timeInRow = idleTime.mapToItem(timeSection === "left" ? leftRow : timeSection === "right" ? rightRow : glanceRow, 0, 0)
+        flyerParentX = timeFrom.x
+        flyerParentY = timeFrom.y
+        timeShrinking = mini
+        shownMini = mini
         timeMover.restart()
     }
     NumberAnimation {
@@ -385,8 +760,8 @@ Item {
         if (timeMove >= 1 || !idleTime)
             return
         const to = timeShrinking ? miniTimeLanding() : idleTimeLanding()
-        timeFlyer.x = timeFrom.x + (to.x - timeFrom.x) * timeMove
-        timeFlyer.y = timeFrom.y + (to.y - timeFrom.y) * timeMove
+        flyerParentX = timeFrom.x + (to.x - timeFrom.x) * timeMove
+        flyerParentY = timeFrom.y + (to.y - timeFrom.y) * timeMove
     }
     // Where the idle time will be once the island has grown, in its parent: where it sits in its
     // row, and where that row goes at the idle island's size, as the rows below place themselves.
@@ -460,7 +835,7 @@ Item {
     }
     Timer {
         interval: 600
-        running: island.revealed && !island.hovered && !island.pointerAtEdge && island.closedMode
+        running: island.revealed && !island.hovered && !island.pointerAtEdge && island.closedMode && island.settled
         onTriggered: island.revealed = false
     }
     // Close the panel when it loses the keyboard focus (Main.qml watches for that) instead of when
@@ -564,26 +939,61 @@ Item {
     property bool aurHelper: false
     // Connected Bluetooth devices (BluetoothWatcher.devices).
     property var btDevices: []
+    // BluetoothWatcher, for the panel's Bluetooth button; null without it.
+    property var bluetooth: null
     signal upgradeRequested()
     signal aurUpgradeRequested()
+    // IslandUpdater: a new version of the island counts in the AUR's glance, which glows yellow
+    // then, and has its section on the Updates page.
+    property var updater: null
+    readonly property bool selfUpdate: updater !== null && updater.state === "available"
+    signal islandUpgradeRequested()
     // A file URL, or "builtin:<name>" for one of IdleArt's animations.
     property string idleAnimation: "builtin:aurora"
     property bool animateOnHoverOnly: true
     // Nobody is using the computer, so nobody is watching the animation.
     property bool userIdle: false
     property int glanceTick: 0
-    readonly property var glance: {
+    readonly property var glanceInput: {
         // Read only so refreshGlance() re-evaluates this binding.
         glanceTick
         const next = calendar && calendar.upNext ? calendar.upNext(1) : []
-        return L.idleGlance({
+        return {
             now: now(), show: glances, preview: previewGlances, event: next.length ? next[0] : null,
             battery: battery, charging: charging, batteryState: batteryState, batteryMinutes: batteryMinutes,
             activityChanged: activityFlash, desktopChanged: desktopFlash,
-            temperature: weather ? weather.temperature : NaN, updates: updates, aurUpdates: aurUpdates, devices: btDevices,
+            temperature: weather ? weather.temperature : NaN, updates: updates, aurUpdates: aurUpdates, selfUpdate: selfUpdate, devices: btDevices,
             todo: todos && todos.nextOpen && todos.nextOpen.id ? todos.nextOpen : null,
             activity: kdeActivity, desktops: pagerDesktops, volumes: volumeOutputs
+        }
+    }
+    readonly property var glance: L.idleGlance(glanceInput)
+    // The glances under an override, for while it's scrolled away (overrideAway).
+    readonly property var glanceUnder: L.idleGlance(Object.assign({}, glanceInput, { under: true }))
+    // Scrolling up on an override puts it away, and down brings it back, when that's on (Settings →
+    // Idle island → Scrolling). A different override, or none, starts over.
+    property bool hideOverrideScroll: false
+    property bool overrideAway: false
+    readonly property string glanceNowKey: glanceKey(glance)
+    onGlanceNowKeyChanged: overrideAway = false
+    // Only for as long as the island shows: hidden (the micro island, folded away or gone up for
+    // notifications), it's back to whichever override applies. A moment later, not while hiding
+    // is still being worked out: whether it hides depends on its width, which this changes. Going
+    // to the micro island from the glances, the time moves there as usual; the override is taken
+    // up once it has.
+    function bringOverrideBack() {
+        Qt.callLater(() => {
+            if (island.away || island.offTop)
+                island.overrideAway = false
         })
+    }
+    onTuckedChanged: if (tucked) bringOverrideBack()
+    onOffTopChanged: if (offTop) bringOverrideBack()
+    // What the idle island should show: the glance, or with the override put away, what's under it.
+    readonly property var wantedGlance: overrideAway && overriding(glance) ? glanceUnder : glance
+    function scrollOverride(up) {
+        if (up !== overrideAway)
+            overrideAway = up
     }
     function refreshGlance() { glanceTick++ }
     signal settingsRequested()
@@ -623,7 +1033,9 @@ Item {
     function pickMenu(key, minutes) {
         menuOpen = false
         if (key === "timers") {
-            if (timer)
+            if (timers)
+                timers.start(minutes)
+            else if (timer)
                 timer.start(minutes)
             return
         }
@@ -787,25 +1199,40 @@ Item {
     readonly property var enabledGlances: L.GLANCES.map(g => g.key).filter(k => L.PILLS.includes(k) ? activityPills && pills[k] !== false
                                                                                : k === "notifications" ? glances.notifications !== false : !!glances[k])
     readonly property var shownGlances: previewGlances ? L.previewGlances(placedGlances, enabledGlances)
-                                                       : L.shownGlances(placedGlances, glance, liveGlances, glancesShown)
+                                                       : L.shownGlances(placedGlances, todoShown ? glanceUnder : shownGlance, liveGlances, glancesShown)
+    // The next task: over the glances, which keep their places and so the idle island's size and
+    // centre, but don't show, all but new notifications (todoRow).
+    readonly property bool todoShown: glancesShown && shownGlance.kind === "todo"
+    // What the glances themselves show: under a task, what they would without it.
+    readonly property var layoutGlance: todoShown ? glanceUnder : shownGlance
     // An override glance in the middle, which everything but the pills gives way to.
-    readonly property bool showsOverride: glancesShown && !["clock", "none", "activity", "desktopSwitch"].includes(glance.kind)
+    readonly property bool showsOverride: glancesShown && !["clock", "none", "activity", "desktopSwitch", "todo"].includes(shownGlance.kind)
+    // Laid out as an override, not as the glances: any but the next task.
+    readonly property bool overrideLayout: overridingNow && !todoShown
+    // New notifications, which stay beside the next task: their glance, and which section it's in.
+    property Item notificationsSlot: null
+    readonly property string notificationsAt: ["left", "center", "right"].find(k => shownGlances[k].includes("notifications")) || ""
+    readonly property real todoStart: notificationsAt === "left" && notificationsSlot
+                                      ? leftClip.x + leftRow.x + leftSection.x + notificationsSlot.x + notificationsSlot.width + px(7) : 12
+    readonly property real todoEnd: notificationsAt === "right" && notificationsSlot
+                                    ? rightClip.x + rightRow.x + rightSection.x + notificationsSlot.x - px(7) : width - 12 - chipsWidth
     // Just after switching Activity: the desktops at the left, if there's more than one, and the Activity at the right.
-    readonly property bool showsActivityFlash: glancesShown && glance.kind === "activity"
+    readonly property bool showsActivityFlash: glancesShown && shownGlance.kind === "activity"
     // Just after switching virtual desktop, without the pager among the glances: the desktops alone, in the middle.
-    readonly property bool showsDesktopSwitch: glancesShown && glance.kind === "desktopSwitch"
+    readonly property bool showsDesktopSwitch: glancesShown && shownGlance.kind === "desktopSwitch"
     // An override glance's usual width, ends included.
     readonly property real idleBase: !showsOverride ? idleWidth
-                    : glance.kind === "event" ? Math.max(idleWidth, px(glance.link ? 290 : 230))
-                    : glance.kind === "todo" ? Math.max(idleWidth, px(250))
-                    : glance.kind === "deviceLow" ? Math.max(idleWidth, px(230))
-                    : glance.kind === "batteryLow" ? Math.max(idleWidth, px(150))
-                    : glance.kind === "batteryCharging" ? Math.max(idleWidth, px(230))
-                    : glance.kind === "batteryPlugged" ? Math.max(idleWidth, px(180))
+                    : shownGlance.kind === "event" ? Math.max(idleWidth, px(shownGlance.link ? 290 : 230))
+                    : shownGlance.kind === "deviceLow" ? Math.max(idleWidth, px(230))
+                    : shownGlance.kind === "batteryLow" ? Math.max(idleWidth, px(150))
+                    : shownGlance.kind === "batteryCharging" ? Math.max(idleWidth, px(230))
+                    : shownGlance.kind === "batteryPlugged" ? Math.max(idleWidth, px(180))
                     // Each output's room, the gaps between them and the ends.
-                    : glance.kind === "volumes" ? Math.max(idleWidth, 24 + glance.count * Math.ceil(L.VOLUME_WIDTH * closedScale)
-                                                                      + (glance.count - 1) * Math.ceil(L.VOLUME_GAP * closedScale))
+                    : shownGlance.kind === "volumes" ? Math.max(idleWidth, 24 + shownGlance.count * Math.ceil(L.VOLUME_WIDTH * closedScale)
+                                                                           + (shownGlance.count - 1) * Math.ceil(L.VOLUME_GAP * closedScale))
                     : idleWidth
+    // The least an override leaves the island.
+    readonly property real idleFloor: idleWidth
     // What's in the middle: an override glance (with the center section's pills after it), the
     // center section, or the room an animation (or an empty island) usually has.
     readonly property real middleWidth: !glancesShown ? idleWidth - 24
@@ -820,33 +1247,57 @@ Item {
     readonly property string centring: centered !== "island" && parent && 2 * (Math.max(idleSides.left, idleSides.right) + earSize) <= parent.width ? centered : "island"
     readonly property var idleSides: L.idleSides(idleWidth, middleWidth, idleEnds.left, idleEnds.right)
     readonly property real idleShift: centring === "middle" ? (idleSides.right - idleSides.left) / 2 : 0
+    // The idle island's centre, from the last time its glances showed: overrides keep to it.
+    property real idleCenterShift: 0
+    Binding {
+        target: island
+        property: "idleCenterShift"
+        value: island.idleShift
+        when: !island.overrideLayout && island.glancesShown && island.changePhase === ""
+        restoreMode: Binding.RestoreNone
+    }
+    readonly property real idleShiftNow: overrideLayout ? idleCenterShift : idleShift
     // How far right of the middle of the screen its own middle is (Main.qml puts it there). It
     // changes just as the width does, so that only the edges that should move do.
-    property real shift: mode === "idle" && !mini ? idleShift : 0
-    Behavior on shift { NumberAnimation { duration: island.tucked ? 260 : 350; easing.type: island.tucked ? Easing.InCubic : Easing.OutBack; easing.overshoot: 1.2 } }
+    property real shift: (mode === "idle" || (mode === "menu" && menuKeepsIdle)) && !shownMini ? idleShiftNow : 0
+    Behavior on shift { NumberAnimation { id: shiftAnimation; duration: island.tucked ? 260 : 350; easing.type: island.tucked ? Easing.InCubic : Easing.OutBack; easing.overshoot: 1.2 } }
     // The middle of the screen, in the island's coordinates. Main.qml works it out from where the
     // island is, as that's rounded to whole pixels: what's kept there would shake as the width changes.
     property real screenMiddle: width / 2 - shift
     // Where the middle starts. In the middle of the screen, or of the island as far as the ends
     // leave room; an override glance or an animation is in the middle of the room between them.
-    readonly property real idleMiddleX: centring !== "island" ? screenMiddle - middleWidth / 2
-                                      : showsOverride || !glancesShown ? idleEnds.left + (width - idleEnds.left - idleEnds.right - middleWidth) / 2
+    // An override in the middle is in the island's own middle; the Activity's flash keeps to its ends.
+    readonly property bool overrideInMiddle: overrideLayout && !showsActivityFlash
+    readonly property real idleMiddleX: overrideInMiddle ? (width - middleWidth) / 2
+                                      : overrideLayout ? idleEnds.left + (width - idleEnds.left - idleEnds.right - middleWidth) / 2
+                                      : centring !== "island" ? screenMiddle - middleWidth / 2
+                                      : !glancesShown ? idleEnds.left + (width - idleEnds.left - idleEnds.right - middleWidth) / 2
                                       : L.middleX(width, middleWidth, idleEnds.left, idleEnds.right)
+    // An override is as wide as it needs, the same both sides of the idle island's centre
+    // (idleShiftNow); the glances keep what Keep centred asks.
+    // An override in the middle leaves as much room at each end as the fuller end needs, so it's in
+    // the island's middle and clear of what stays at either end, such as new notifications.
+    readonly property real idleW: overrideInMiddle ? Math.max(idleFloor, Math.ceil(middleWidth + 2 * Math.max(idleEnds.left, idleEnds.right)))
+                                : overrideLayout ? Math.max(idleFloor, L.idleRoom(middleWidth, idleEnds, endGap, leftRow.implicitWidth > 0 && rightRow.implicitWidth > 0))
+                                : centring === "middle" ? idleSides.left + idleSides.right
+                                : centring === "both" ? 2 * Math.max(idleSides.left, idleSides.right)
+                                : Math.max(idleWidth, L.idleRoom(middleWidth, idleEnds, endGap, leftRow.implicitWidth > 0 && rightRow.implicitWidth > 0))
+    // The right-click menu keeps the idle island's width, and where it is, unless that's narrower
+    // than the menu needs.
+    readonly property real menuLeastWidth: 290
+    readonly property bool menuKeepsIdle: idleW >= menuLeastWidth
     readonly property var sizes: ({
-        idle: { w: centring === "middle" ? idleSides.left + idleSides.right
-                 : centring === "both" ? 2 * Math.max(idleSides.left, idleSides.right)
-                 : Math.max(idleWidth, L.idleRoom(middleWidth, idleEnds, endGap, leftRow.implicitWidth > 0 && rightRow.implicitWidth > 0)),
-                h: barHeight, r: cornerRadius },
+        idle: { w: idleW, h: barHeight, r: cornerRadius },
         compact: { w: compactPillWidth + indicatorWidth, h: barHeight, r: cornerRadius },
         // As little room around the time as still looks like the island, with its corners.
         mini: { w: Math.ceil(miniRow.implicitWidth) + 2 * miniPad.x, h: chipHeight + miniPad.top + miniPad.bottom,
                 r: Math.min(cornerRadius, (chipHeight + miniPad.top + miniPad.bottom) / 2) },
         // Music is wider for its previous / play-pause / next buttons.
         peek: { w: Math.max(2 * peekReach, activity === "jobs" ? (Object.keys(jobControls).length > 0 ? 420 : 360) : activity === "music" ? 390 : 330),
-                h: activity === "jobs" ? 22 + jobRows * 42 : 60, r: 20 },
+                h: activity === "jobs" ? 22 + jobRows * 42 : activity === "timer" && timerCount > 1 ? 22 + timerRows * 42 : 60, r: 20 },
         // 14 + 18: panelLoader's top and bottom margins.
         tour: { w: 420, h: 116, r: 26 },
-        menu: { w: 290, h: 16 + menuRows.length * 36, r: 22 },
+        menu: { w: Math.max(menuLeastWidth, idleW), h: 16 + menuRows.length * 36, r: 22 },
         open: { w: 860, h: panelLoader.item && panelLoader.item.fitHeight > 0 ? panelLoader.item.fitHeight + 14 + 18 : 420, r: 30 }
     })
     // Behind a full-screen app the pill folds into a sliver at the top edge; an alert grows out of
@@ -862,7 +1313,7 @@ Item {
     readonly property bool offTop: displaced && closedMode && !revealed && !previewGlances
     // So does the micro island while the pointer is on it (miniFaded), out of the way of what's behind.
     property real lift: offTop || miniFaded ? 1 : 0
-    Behavior on lift { NumberAnimation { duration: 260; easing.type: Easing.InOutCubic } }
+    Behavior on lift { NumberAnimation { id: liftAnimation; duration: 260; easing.type: Easing.InOutCubic } }
     // How far up it is, as drawn: past the screen's top edge when it's all the way up.
     readonly property real liftY: lift * (y + height + 8)
     transform: Translate { y: -island.liftY }
@@ -871,7 +1322,7 @@ Item {
     // A closing alert can be gone before the mode changes; the size is worked out again when it does.
     readonly property var size: mode === "alert" ? (alert !== null ? L.alertSize(alert.kind, barHeight, cornerRadius, alert) : sizes.idle)
                               : tucked ? { w: sliverWidth, h: 0, r: 6 }
-                              : mini ? sizes.mini
+                              : shownMini ? sizes.mini
                               : sizes[mode]
     // In front of the full-screen app while it has something to show, until it has folded away,
     // and while the edge glows to bring it out.
@@ -881,7 +1332,34 @@ Item {
     readonly property var outline: ({ rect: shapeRect, radius: notch.r, ear: notch.ear, topR: notch.topR })
     // Where it takes clicks; the window's input region must track position too, not just size.
     // None as the ultra-compact layout (a mask can't be empty, so a pixel at its corner, as folded away).
-    readonly property rect inputRect: mini ? Qt.rect(x, y - liftY, 0, 0) : shapeRect
+    readonly property rect inputRect: mini ? Qt.rect(x, y - liftY, 0, 0) : holdingHover ? united(shapeRect, hoverHeld) : shapeRect
+    // While it changes over, the pointer still counts as on it where it was before it compacted,
+    // until it has settled: it takes clicks there (inputRect), its hover reaches there (hover), and
+    // it doesn't close under the pointer. Changing over again on the way keeps what it first was.
+    property rect hoverHeld: Qt.rect(0, 0, 0, 0)
+    property bool holdingHover: false
+    readonly property bool settled: changePhase === "" && Math.abs(width - size.w) < 0.5 && Math.abs(height - size.h) < 0.5
+    onSettledChanged: if (settled) holdingHover = false
+    function holdHover() {
+        if (!holdingHover)
+            hoverHeld = shapeRect
+        holdingHover = true
+    }
+    function united(a, b) {
+        const left = Math.min(a.x, b.x), top = Math.min(a.y, b.y)
+        return Qt.rect(left, top, Math.max(a.x + a.width, b.x + b.width) - left, Math.max(a.y + a.height, b.y + b.height) - top)
+    }
+    // What's open in the panel that can reach past its edge, such as the pages' menu, in the same
+    // coordinates: Main.qml has clicks there go to it as well.
+    readonly property var inputExtra: {
+        const p = panelLoader.item
+        const r = open && p && p.floatingRect ? p.floatingRect : Qt.rect(0, 0, 0, 0)
+        if (r.width <= 0 || r.height <= 0 || !parent)
+            return []
+        // Follows the island as it moves or changes size.
+        const at = p.mapToItem(parent, r.x, r.y + 0 * (x + y + width + height + liftY))
+        return [Qt.rect(at.x, at.y, r.width, r.height)]
+    }
     // Whether what's behind it is blurred (Main.qml), when that's on: not once it has faded.
     readonly property bool blurShows: height > 0.5 && !miniFaded
 
@@ -894,12 +1372,20 @@ Item {
     // shrinking for a lyric line settles quietly instead.
     Behavior on width {
         NumberAnimation {
+            id: widthAnimation
             duration: island.showsLyricLine ? 240 : (island.tucked ? 260 : 350)
             easing.type: island.showsLyricLine ? Easing.OutCubic : (island.tucked ? Easing.InCubic : Easing.OutBack)
             easing.overshoot: 1.2
         }
     }
-    Behavior on height { NumberAnimation { duration: island.tucked ? 260 : 350; easing.type: island.tucked ? Easing.InCubic : Easing.OutBack; easing.overshoot: 1.2 } }
+    Behavior on height {
+        NumberAnimation {
+            id: heightAnimation
+            duration: island.tucked ? 260 : 350
+            easing.type: island.tucked ? Easing.InCubic : Easing.OutBack
+            easing.overshoot: 1.2
+        }
+    }
 
     // The position timer only runs while playing, so fetch once on open.
     // The mode before this one.
@@ -924,7 +1410,110 @@ Item {
             current = ((current + dir) % activities.length + activities.length) % activities.length
     }
 
-    HoverHandler { id: hover }
+    // For troubleshooting, when that's on (Settings → General → Troubleshooting): scrolls on the
+    // island and the changes in what it does, with the time since it started, to its log
+    // (journalctl --user -u dynamic-island), each line starting "island-debug".
+    property bool debugLogging: false
+    property real debugStart: Date.now()
+    function debugLog(what) {
+        if (!debugLogging)
+            return
+        console.log("island-debug t=" + (Date.now() - debugStart) + " " + what + " | phase=" + changePhase
+                    + " away=" + overrideAway + " shown=" + shownGlance.kind + " glance=" + glance.kind + " mode=" + mode
+                    + " revealed=" + revealed + " hovered=" + hovered + " hold=" + holdingHover + " settled=" + settled
+                    + " mini=" + mini + " tucked=" + tucked + " hiddenBy=" + hiddenBy + " dodging=" + dodging + " edge=" + pointerAtEdge
+                    + " w=" + Math.round(width) + " h=" + Math.round(height) + " x=" + Math.round(x)
+                    + " input=" + Math.round(inputRect.x) + "," + Math.round(inputRect.y) + "," + Math.round(inputRect.width) + "x" + Math.round(inputRect.height))
+    }
+    // The island itself, and each named element of its idle and micro layouts (what's in an
+    // override included) that's showing: where it is in the island, its size, and how much it
+    // shows when that's not all of it. The moving time too, while it moves.
+    function debugIsland() {
+        return "island x=" + x.toFixed(1) + " y=" + (y - liftY).toFixed(1) + " w=" + width.toFixed(1) + " h=" + height.toFixed(1)
+               + " shift=" + shift.toFixed(1) + " lift=" + lift.toFixed(2) + " target=" + Math.round(size.w) + "x" + Math.round(size.h)
+               + " phase=" + changePhase + " out=" + contentOut.toFixed(2) + " in=" + contentIn.toFixed(2) + " open=" + openProgress.toFixed(2)
+               + " shown=" + shownGlance.kind + " shownMini=" + shownMini + " timeMove=" + timeMove.toFixed(2)
+    }
+    // Every element that's visible on the island, named or not, but not what's in the open panel.
+    // An unnamed one goes by its type and its text or icon, after the nearest named one around it.
+    function debugLabel(item, around) {
+        if (item.objectName)
+            return item.objectName
+        let type = String(item).split("(")[0].replace(/_QMLTYPE_\d+$/, "").replace(/^QQuick/, "")
+        const text = item.text !== undefined && item.text !== null ? String(item.text) : ""
+        if (text !== "")
+            type += "'" + text.slice(0, 24) + "'"
+        else if (item.source !== undefined && item.source !== null && String(item.source) !== "")
+            type += "[" + String(item.source).split("/").pop().slice(0, 24) + "]"
+        return (around ? around + ">" : "") + type
+    }
+    function debugElements() {
+        const out = []
+        const add = (item, around) => {
+            let shows = 1
+            for (let it = item; it && it !== island && it !== island.parent; it = it.parent)
+                shows *= it.opacity
+            const at = item.mapToItem(island, 0, 0)
+            out.push(debugLabel(item, around) + "@" + at.x.toFixed(1) + "," + at.y.toFixed(1) + " " + item.width.toFixed(1) + "x" + item.height.toFixed(1)
+                     + (shows < 0.999 ? " o=" + shows.toFixed(2) : ""))
+        }
+        const walk = (item, around) => {
+            for (const child of item.children) {
+                if (!child.visible || child === panelLoader.parent)
+                    continue
+                add(child, around)
+                walk(child, child.objectName || around)
+            }
+        }
+        walk(island, "")
+        if (timeFlyer.visible)
+            add(timeFlyer, "")
+        return out.join("; ")
+    }
+    function debugSnapshot(what) {
+        if (debugLogging)
+            console.log("island-debug t=" + (Date.now() - debugStart) + " " + what + " | " + debugIsland() + " || " + debugElements())
+    }
+    function debugAnimation(name, running) {
+        debugSnapshot("animation " + name + (running ? " start" : " end"))
+    }
+    // While any of them runs, a snapshot every frame.
+    readonly property bool debugAnimating: widthAnimation.running || heightAnimation.running || shiftAnimation.running || liftAnimation.running
+                                           || timeMover.running || changePhase !== "" || idleSlide.fading || miniSlide.fading
+    FrameAnimation {
+        running: island.debugLogging && island.debugAnimating
+        onTriggered: island.debugSnapshot("frame")
+    }
+    Connections { target: widthAnimation; enabled: island.debugLogging; function onRunningChanged() { island.debugAnimation("width", widthAnimation.running) } }
+    Connections { target: heightAnimation; enabled: island.debugLogging; function onRunningChanged() { island.debugAnimation("height", heightAnimation.running) } }
+    Connections { target: shiftAnimation; enabled: island.debugLogging; function onRunningChanged() { island.debugAnimation("shift", shiftAnimation.running) } }
+    Connections { target: liftAnimation; enabled: island.debugLogging; function onRunningChanged() { island.debugAnimation("lift", liftAnimation.running) } }
+    Connections { target: timeMover; enabled: island.debugLogging; function onRunningChanged() { island.debugAnimation("timeMove", timeMover.running) } }
+    Connections { target: goingUp; enabled: island.debugLogging; function onRunningChanged() { island.debugAnimation("goingUp", goingUp.running) } }
+    Connections { target: dropIn; enabled: island.debugLogging; function onRunningChanged() { island.debugAnimation("comeDown", dropIn.running) } }
+    Connections { target: idleSlide; enabled: island.debugLogging; function onFadingChanged() { island.debugAnimation("idleFade", idleSlide.fading) } }
+    Connections { target: miniSlide; enabled: island.debugLogging; function onFadingChanged() { island.debugAnimation("miniFade", miniSlide.fading) } }
+    Connections {
+        target: island
+        enabled: island.debugLogging
+        function onRevealedChanged() { island.debugLog("revealed") }
+        function onHoveredChanged() { island.debugLog("hovered") }
+        function onChangePhaseChanged() { island.debugLog("phase") }
+        function onMiniChanged() { island.debugLog("mini") }
+        function onTuckedChanged() { island.debugLog("tucked") }
+        function onHiddenByChanged() { island.debugLog("hiddenBy") }
+        function onModeChanged() { island.debugLog("mode") }
+        function onOverrideAwayChanged() { island.debugLog("away") }
+        function onPointerAtEdgeChanged() { island.debugLog("edge") }
+        function onSettledChanged() { island.debugLog("settled") }
+        function onHoldingHoverChanged() { island.debugLog("hold") }
+    }
+    HoverHandler {
+        id: hover
+        // Reaching as far as the island was, while it changes over (hoverHeld).
+        margin: island.holdingHover ? Math.max(0, island.x - island.hoverHeld.x, island.hoverHeld.x + island.hoverHeld.width - island.x - island.width,
+                                               island.hoverHeld.y + island.hoverHeld.height - island.shapeRect.y - island.height) : 0
+    }
 
     // Keeps the clock and "in N min" current; cheap enough not to align to the minute.
     Timer {
@@ -1076,6 +1665,8 @@ Item {
             island.open = true
         }
         onWheel: wheel => {
+            island.debugLog("wheel ay=" + wheel.angleDelta.y + " ax=" + wheel.angleDelta.x + " py=" + wheel.pixelDelta.y + " px=" + wheel.pixelDelta.x
+                            + " inv=" + wheel.inverted + " at=" + Math.round(wheel.x) + "," + Math.round(wheel.y))
             if (island.open) {
                 wheel.accepted = false
                 return
@@ -1086,7 +1677,10 @@ Item {
                 island.verticalAccum = v.accum
                 if (v.steps === 0)
                     return
-                if (island.activity === "timer" && island.timerActive && (island.mode === "compact" || island.mode === "peek")) {
+                // An override, when scrolling puts it away: up puts it away, down brings it back.
+                if (island.hideOverrideScroll && island.mode === "idle" && !island.shownMini && island.overriding(island.glance)) {
+                    island.scrollOverride(v.steps > 0)
+                } else if (island.activity === "timer" && island.timerActive && (island.mode === "compact" || island.mode === "peek")) {
                     const t = island.timer
                     const add = L.timerStepMinutes(t.paused ? t.pausedRemainingMs : t.remainingMs, v.steps)
                     if (add !== 0)
@@ -1114,16 +1708,18 @@ Item {
     // glances again only when that order changes, not as they come and go: a pill made again
     // would lose the pointer resting on it, and pointing at it would start over.
     Slide {
+        id: idleSlide
         objectName: "idleSlide"
-        shown: island.mode === "idle" && (!island.mini || island.timeMoving)
+        shown: island.mode === "idle" && (!island.shownMini || island.timeMoving)
         // To and from the ultra-compact layout its sides come out from behind the time, and go back
-        // behind it, in full view: no fading or sliding in. What goes along with the time stays
-        // within the island.
-        slides: !island.mini && !island.timeMoving && !island.menuShape
-        forced: island.mode === "idle" && island.timeMoving
+        // behind it, in full view: no fading or sliding in. Changing over, it goes up and out, or
+        // comes down in, in full view too. Nothing in it ever shows past the island's edges.
+        slides: !island.shownMini && !island.timeMoving && !island.menuShape && island.changePhase === ""
+        forced: island.mode === "idle" && (island.timeMoving || ((island.changePhase === "out" || island.changePhase === "in" || island.changePhase === "outOfMini") && island.arriving === "idle"))
         drop: island.menuShape ? (island.height - island.barHeight) / 2 : 0
+        rise: island.riseOf("idle")
         fadeOut: island.menuShape ? 260 : 90
-        clip: island.timeLocked
+        clip: true
 
         // The left section, from the left end. Just after switching Activity, the desktops come after it.
         // While the time moves to or from the ultra-compact layout, each side stays at the island's
@@ -1156,7 +1752,7 @@ Item {
                 Pager {
                     objectName: "flashPager"
                     names: "flashDesktopPill"
-                    visible: island.showsActivityFlash && !!island.glance.showDesktops
+                    visible: island.showsActivityFlash && !!island.shownGlance.showDesktops
                 }
             }
         }
@@ -1181,53 +1777,27 @@ Item {
                 x: (island.timeLocked && island.timeSection === "center" ? island.flyerX - island.timeInRow.x
                                                                          : island.idleMiddleX + (island.middleWidth - width) / 2) - centerClip.x
                 spacing: island.px(7)
-                readonly property string kind: island.showsOverride ? island.glance.kind : ""
+                readonly property string kind: island.showsOverride ? island.shownGlance.kind : ""
                 readonly property color tint: kind === "event" ? palette.accent : kind === "batteryLow" || kind === "deviceLow" ? "#ff6b6b"
                                             : kind === "batteryCharging" ? "#4ade80" : palette.windowText
 
-                // The next task: tick the circle to mark it done.
-                Rectangle {
-                    objectName: "glanceTodoCheck"
-                    visible: parent.kind === "todo"
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: island.chipHeight
-                    height: island.chipHeight
-                    radius: width / 2
-                    color: todoCheckArea.containsMouse ? palette.accent : "transparent"
-                    border.color: palette.accent
-                    border.width: 1.5
-                    Text {
-                        anchors.centerIn: parent
-                        visible: todoCheckArea.containsMouse
-                        text: "✓"
-                        color: "#ffffff"
-                        font.pixelSize: island.px(9)
-                    }
-                    MouseArea {
-                        id: todoCheckArea
-                        anchors.fill: parent
-                        anchors.margins: -6
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: island.todoDone(island.glance.id)
-                    }
-                }
                 Kirigami.Icon {
                     roundToIconSize: false
                     objectName: "glanceIcon"
-                    visible: parent.kind !== "" && parent.kind !== "todo" && parent.kind !== "volumes"
+                    visible: parent.kind !== "" && parent.kind !== "volumes"
                     anchors.verticalCenter: parent.verticalCenter
                     width: island.chipHeight
                     height: island.chipHeight
-                    source: parent.kind === "event" ? "view-calendar" : island.glance.icon || "battery-010"
+                    source: parent.kind === "event" ? "view-calendar" : island.shownGlance.icon || "battery-010"
                     color: parent.tint
                     isMask: true
                 }
                 PillText {
+                    id: glanceTitleText
                     objectName: "glanceTitle"
                     visible: parent.kind !== "" && parent.kind !== "volumes"
                     width: Math.min(implicitWidth, island.idleBase - island.px(110) - (glanceJoin.wanted ? glanceJoin.width + parent.spacing : 0))
-                    text: island.glance.title || ""
+                    text: island.shownGlance.title || ""
                     color: parent.kind === "batteryLow" || parent.kind === "deviceLow" ? "#ff8a8a" : palette.windowText
                     font.weight: Font.DemiBold
                     font.features: { "tnum": 1 }
@@ -1235,14 +1805,14 @@ Item {
                 }
                 PillText {
                     objectName: "glanceDetail"
-                    visible: parent.kind !== "" && parent.kind !== "volumes"
-                    text: island.glance.detail || ""
+                    visible: parent.kind !== "" && parent.kind !== "volumes" && text !== ""
+                    text: island.shownGlance.detail || ""
                     color: palette.placeholderText
                 }
                 Rectangle {
                     id: glanceJoin
                     objectName: "glanceJoin"
-                    readonly property bool wanted: parent.kind === "event" && !!island.glance.link && island.glances.meetings !== false
+                    readonly property bool wanted: parent.kind === "event" && !!island.shownGlance.link && island.glances.meetings !== false
                     visible: wanted
                     anchors.verticalCenter: parent.verticalCenter
                     width: joinText.implicitWidth + 20
@@ -1261,7 +1831,7 @@ Item {
                         anchors.fill: parent
                         anchors.margins: -4
                         hoverEnabled: true
-                        onClicked: island.linkRequested(island.glance.link)
+                        onClicked: island.linkRequested(island.shownGlance.link)
                     }
                 }
                 // The volume of each output with something playing, while there's more than one.
@@ -1317,6 +1887,8 @@ Item {
                 Row {
                     id: centerSection
                     objectName: "glanceCenter"
+                    // Empty, it would leave a gap after an override.
+                    visible: island.shownGlances.center.length > 0
                     height: island.chipHeight
                     spacing: island.px(7)
                     Repeater {
@@ -1324,6 +1896,51 @@ Item {
                         delegate: GlanceSlot {}
                     }
                 }
+            }
+        }
+
+        // The next task, from the left end: tick the circle to mark it done. As far as the right
+        // end, or new notifications next to it; after them when they're at the left end.
+        Row {
+            id: todoRow
+            objectName: "todoRow"
+            visible: island.todoShown
+            x: island.todoStart
+            anchors.verticalCenter: parent.verticalCenter
+            height: island.chipHeight
+            spacing: island.px(7)
+            Rectangle {
+                objectName: "glanceTodoCheck"
+                anchors.verticalCenter: parent.verticalCenter
+                width: island.chipHeight
+                height: island.chipHeight
+                radius: width / 2
+                color: todoCheckArea.containsMouse ? palette.accent : "transparent"
+                border.color: palette.accent
+                border.width: 1.5
+                Text {
+                    anchors.centerIn: parent
+                    visible: todoCheckArea.containsMouse
+                    text: "✓"
+                    color: "#ffffff"
+                    font.pixelSize: island.px(9)
+                }
+                MouseArea {
+                    id: todoCheckArea
+                    anchors.fill: parent
+                    anchors.margins: -6
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: island.todoDone(island.shownGlance.id)
+                }
+            }
+            PillText {
+                objectName: "todoTitle"
+                width: Math.max(0, Math.min(implicitWidth, island.todoEnd - island.todoStart - island.chipHeight - island.px(7)))
+                text: island.todoShown ? island.shownGlance.title || "" : ""
+                color: palette.windowText
+                font.weight: Font.DemiBold
+                elide: Text.ElideRight
             }
         }
 
@@ -1369,7 +1986,7 @@ Item {
                         PillText {
                             objectName: "flashActivityName"
                             width: Math.min(Math.ceil(implicitWidth) + 2, island.activityFlashNameWidth)
-                            text: island.glance.title || ""
+                            text: island.shownGlance.title || ""
                             textFormat: Text.PlainText
                             color: palette.windowText
                             font.weight: Font.DemiBold
@@ -1479,7 +2096,7 @@ Item {
                     PillText {
                         id: glanceTimeText
                         objectName: "glanceTime"
-                        text: island.glance.time || ""
+                        text: island.layoutGlance.time || ""
                         color: palette.windowText
                         font.weight: Font.DemiBold
                         font.features: { "tnum": 1 }
@@ -1518,7 +2135,7 @@ Item {
                     key: "updates"
                     Kirigami.Icon {
                         roundToIconSize: false
-                        visible: island.glance.updates > 0 || island.previewGlances
+                        visible: island.layoutGlance.updates > 0 || island.previewGlances
                         anchors.verticalCenter: parent.verticalCenter
                         width: island.chipHeight
                         height: island.chipHeight
@@ -1529,13 +2146,13 @@ Item {
                     }
                     UpdateCount {
                         name: "glanceUpdates"
-                        visible: island.glance.updates > 0 || island.previewGlances
-                        count: island.glance.updates || 0
+                        visible: island.layoutGlance.updates > 0 || island.previewGlances
+                        count: island.layoutGlance.updates || 0
                     }
                     // AUR updates: a "!" in a circle, then how many.
                     Rectangle {
                         objectName: "glanceAurIcon"
-                        visible: island.glance.aurUpdates > 0
+                        visible: island.layoutGlance.aurUpdates > 0
                         anchors.verticalCenter: parent.verticalCenter
                         width: island.fit(14)
                         height: width
@@ -1552,8 +2169,9 @@ Item {
                     }
                     UpdateCount {
                         name: "glanceAurUpdates"
-                        visible: island.glance.aurUpdates > 0
-                        count: island.glance.aurUpdates || 0
+                        visible: island.layoutGlance.aurUpdates > 0
+                        count: island.layoutGlance.aurUpdates || 0
+                        glow: !!island.layoutGlance.selfUpdate
                     }
                 }
             }
@@ -1635,14 +2253,15 @@ Item {
                 id: notificationsGlance
                 Glance {
                     key: "notifications"
-                    Rectangle {
+                    ChipFace {
                         id: historyChip
                         objectName: "historyChip"
                         anchors.verticalCenter: parent.verticalCenter
-                        width: historyRow.implicitWidth + 12
-                        height: island.chipHeight
-                        radius: height / 2
-                        color: historyArea.containsMouse ? "#4a3815" : "#33270f"
+                        lit: historyArea.containsMouse
+                        // Unseen while its copy flies it to where it's going (chipFlying).
+                        opacity: island.chipHidden ? 0 : 1
+                        Component.onCompleted: island.historyChipItem = historyChip
+                        Component.onDestruction: if (island.historyChipItem === historyChip) island.historyChipItem = null
                         // Opens the Notifications tab.
                         MouseArea {
                             id: historyArea
@@ -1654,28 +2273,6 @@ Item {
                             onClicked: {
                                 island.requestedTab = "notifications"
                                 island.open = true
-                            }
-                        }
-                        Row {
-                            id: historyRow
-                            height: island.chipHeight
-                            anchors.centerIn: parent
-                            spacing: 4
-                            Kirigami.Icon {
-                                roundToIconSize: false
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: island.fit(11)
-                                height: island.fit(11)
-                                source: "notifications"
-                                color: "#ffb340"
-                                isMask: true
-                            }
-                            PillText {
-                                objectName: "historyChipText"
-                                text: island.newNotifications
-                                color: "#ffb340"
-                                font.weight: Font.DemiBold
-                                font.features: { "tnum": 1 }
                             }
                         }
                     }
@@ -1703,7 +2300,7 @@ Item {
                         // Low, on battery: a "!" in the ring. The row giving way to a warning is an override glance.
                         PillText {
                             objectName: "batteryWarning"
-                            visible: !!island.glance.lowBattery
+                            visible: !!island.layoutGlance.lowBattery
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: "!"
                             color: "#ff6b6b"
@@ -1760,6 +2357,8 @@ Item {
 
     // Jobs never use a circle, so they can't be mistaken for the idle battery ring.
     component JobTile: Rectangle {
+        // A printer for a document being printed.
+        property bool printing: false
         width: 18
         height: width
         radius: width / 3
@@ -1769,7 +2368,7 @@ Item {
             anchors.centerIn: parent
             width: parent.width * 2 / 3
             height: width
-            source: "download-symbolic"
+            source: parent.printing ? "printer-symbolic" : "download-symbolic"
             color: island.jobInk
             isMask: true
         }
@@ -1812,8 +2411,19 @@ Item {
     // Where a section makes one of its glances; it only takes room while the glance shows.
     component GlanceSlot: Loader {
         required property string modelData
-        visible: item !== null && item.at >= 0
+        readonly property bool shows: item !== null && item.at >= 0
+        visible: shows
+        // A row leaves out what's hidden only when it sees it go: hidden while the whole island
+        // was hidden too (an Activity's flash taking a task's place as the island comes out of
+        // the micro island), it kept its room. With no width, it's left out whatever happened.
+        width: shows ? item.implicitWidth : 0
         sourceComponent: island.glanceComponents[modelData] || null
+        // Under the next task it keeps its place, unseen and not taking clicks.
+        readonly property bool underTask: island.todoShown && (modelData !== "notifications" || island.notificationsAt === "center")
+        opacity: underTask ? 0 : 1
+        enabled: !underTask
+        Component.onCompleted: if (modelData === "notifications") island.notificationsSlot = this
+        Component.onDestruction: if (island.notificationsSlot === this) island.notificationsSlot = null
     }
 
     // One glance (L.GLANCES). It shows while it has something to (shownGlances), with a thin line
@@ -1821,6 +2431,37 @@ Item {
     // One side of the time while it moves to or from the ultra-compact layout: what's in it shows
     // only up to the time, on its timeAt side, and fades out on the way there, faster and faster
     // the nearer it gets. A real fade, so a see-through, blurred island shows behind it as ever.
+    // The new notifications' chip: a bell and how many, on amber.
+    component ChipFace: Rectangle {
+        property bool lit: false
+        width: chipRow.implicitWidth + 12
+        height: island.chipHeight
+        radius: height / 2
+        color: lit ? "#4a3815" : "#33270f"
+        Row {
+            id: chipRow
+            height: island.chipHeight
+            anchors.centerIn: parent
+            spacing: 4
+            Kirigami.Icon {
+                roundToIconSize: false
+                anchors.verticalCenter: parent.verticalCenter
+                width: island.fit(11)
+                height: island.fit(11)
+                source: "notifications"
+                color: "#ffb340"
+                isMask: true
+            }
+            PillText {
+                objectName: "historyChipText"
+                text: island.newNotifications
+                color: "#ffb340"
+                font.weight: Font.DemiBold
+                font.features: { "tnum": 1 }
+            }
+        }
+    }
+
     component TimeSide: Item {
         id: side
         property bool active: false
@@ -1956,16 +2597,18 @@ Item {
         anchors.verticalCenter: parent ? parent.verticalCenter : undefined
         width: pillContent.implicitWidth + 12
         height: island.barHeight
-        HoverHandler {
-            id: pillHover
-            cursorShape: Qt.PointingHandCursor
-            onHoveredChanged: island.pointAt(activityPill.name, hovered, activityPill)
-        }
         Rectangle {
+            objectName: activityPill.name + "PillShape"
             anchors.verticalCenter: parent.verticalCenter
             width: parent.width
             height: island.chipHeight
             radius: height / 2
+            // Only the pill itself opens its peek, not the island above or below it.
+            HoverHandler {
+                id: pillHover
+                cursorShape: Qt.PointingHandCursor
+                onHoveredChanged: island.pointAt(activityPill.name, hovered, activityPill)
+            }
             color: pillHover.hovered ? Qt.rgba(parent.tint.r, parent.tint.g, parent.tint.b, Math.min(1, parent.tint.a + 0.12)) : parent.tint
             Behavior on color { ColorAnimation { duration: 120 } }
             Row {
@@ -2170,6 +2813,7 @@ Item {
         Kirigami.Icon {
             roundToIconSize: false
             id: timerIcon
+            visible: island.mode !== "peek" || island.timerCount <= 1
             readonly property int side: island.mode === "peek" ? 24 : island.chipHeight
             x: island.mode === "peek" ? 16 : 10
             anchors.verticalCenter: parent.verticalCenter
@@ -2180,6 +2824,17 @@ Item {
             isMask: true
         }
 
+        // Others going on besides the one shown.
+        PillText {
+            objectName: "timerMore"
+            visible: island.mode === "compact" && island.timerCount > 1
+            anchors.right: timerCountdown.left
+            anchors.rightMargin: 6
+            text: "+" + (island.timerCount - 1)
+            color: palette.placeholderText
+            font.weight: Font.DemiBold
+            font.features: { "tnum": 1 }
+        }
         PillText {
             id: timerCountdown
             objectName: "timerText"
@@ -2193,12 +2848,12 @@ Item {
         }
 
         Column {
-            visible: island.mode === "peek"
+            visible: island.mode === "peek" && island.timerCount <= 1
             anchors.left: timerIcon.right
             anchors.leftMargin: 12
             anchors.verticalCenter: parent.verticalCenter
             Text {
-                text: island.timerActive && island.timer.paused ? "Timer paused" : "Timer"
+                text: (island.timer && island.timer.name ? island.timer.name : "Timer") + (island.timerActive && island.timer.paused ? " paused" : "")
                 color: palette.placeholderText
                 font.pixelSize: 12
             }
@@ -2214,7 +2869,7 @@ Item {
 
         ControlButton {
             objectName: "peekTimerToggle"
-            visible: island.mode === "peek"
+            visible: island.mode === "peek" && island.timerCount <= 1
             anchors.right: parent.right
             anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
@@ -2225,6 +2880,81 @@ Item {
         JobChip {
             anchors.right: timerCountdown.left
             anchors.rightMargin: 8
+        }
+
+        // Several: a row each, like the jobs.
+        Column {
+            objectName: "timersList"
+            visible: island.mode === "peek" && island.timerCount > 1
+            anchors.fill: parent
+            anchors.topMargin: 12
+            anchors.leftMargin: 16
+            anchors.rightMargin: 10
+            Repeater {
+                // Counted, not the list itself: a click would be lost if its button was made again.
+                model: island.mode === "peek" && island.timers ? island.timerRows : 0
+                delegate: Item {
+                    id: timerRow
+                    required property int index
+                    readonly property var t: island.timers.timers[index] || null
+                    readonly property color tint: t && t.pomodoro ? (t.phase === "work" ? "#ff6b5a" : "#30d158") : palette.windowText
+                    objectName: "peekTimer-" + index
+                    width: parent.width
+                    height: 42
+                    Kirigami.Icon {
+                        id: timerRowIcon
+                        y: 9
+                        width: 22
+                        height: 22
+                        source: "chronometer"
+                        color: timerRow.tint
+                        isMask: true
+                    }
+                    Column {
+                        anchors.left: timerRowIcon.right
+                        anchors.leftMargin: 10
+                        anchors.right: timerRowTime.left
+                        anchors.rightMargin: 10
+                        y: 3
+                        spacing: 2
+                        Text {
+                            width: parent.width
+                            text: timerRow.t ? timerRow.t.label : ""
+                            color: palette.windowText
+                            font.pixelSize: 12
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                        }
+                        Text {
+                            width: parent.width
+                            text: !timerRow.t ? "" : timerRow.t.paused ? "Paused" : "Ends at " + Qt.formatTime(new Date(timerRow.t.endMs), "HH:mm")
+                            color: palette.placeholderText
+                            font.pixelSize: 11
+                            elide: Text.ElideRight
+                        }
+                    }
+                    Text {
+                        id: timerRowTime
+                        objectName: "peekTimerTime-" + timerRow.index
+                        anchors.right: timerRowToggle.left
+                        anchors.rightMargin: 6
+                        y: 9
+                        text: !timerRow.t ? "" : L.countdownText(timerRow.t.paused ? timerRow.t.pausedRemainingMs : timerRow.t.remainingMs)
+                        color: timerRow.t && timerRow.t.pomodoro ? timerRow.tint : palette.windowText
+                        font.pixelSize: 15
+                        font.weight: Font.DemiBold
+                        font.features: { "tnum": 1 }
+                    }
+                    ControlButton {
+                        id: timerRowToggle
+                        objectName: "peekTimerToggle-" + timerRow.index
+                        anchors.right: parent.right
+                        y: 4
+                        iconName: timerRow.t && timerRow.t.running ? "media-playback-pause" : "media-playback-start"
+                        onClicked: timerRow.t.running ? timerRow.t.pause() : timerRow.t.resume()
+                    }
+                }
+            }
         }
     }
 
@@ -2300,7 +3030,7 @@ Item {
                     readonly property var controls: island.jobControls[modelData.id] || ({})
                     width: parent.width
                     height: 42
-                    JobTile { id: rowTile; y: 2 }
+                    JobTile { id: rowTile; y: 2; printing: row.modelData.title === "Printing" }
                     Column {
                         anchors.left: rowTile.right
                         anchors.leftMargin: 10
@@ -2384,15 +3114,36 @@ Item {
         }
     }
 
-    // The time on its way from the ultra-compact layout to the idle island (timeMove). In the
-    // island's parent, so the island moving as it grows doesn't move it too.
+    // The time on its way from the ultra-compact layout to the idle island (timeMove). Placed in the
+    // island's parent, so the island moving as it grows doesn't move it too, but drawn in a box the
+    // island's size and place: it never shows past the island's edges.
+    property real flyerParentX: 0
+    property real flyerParentY: 0
+    Item {
+        id: flyerClip
+        parent: island.parent
+        x: island.x
+        y: island.y - island.liftY
+        width: island.width
+        height: island.height
+        z: island.z + 1
+        clip: true
+    }
+    ChipFace {
+        objectName: "chipFlyer"
+        parent: flyerClip
+        visible: island.chipFlying
+        x: island.chipFrom.x + (island.chipTargetX - island.chipFrom.x) * island.chipFlight - flyerClip.x
+        y: island.chipFrom.y - flyerClip.y
+    }
     Text {
         id: timeFlyer
         objectName: "timeFlyer"
-        parent: island.parent
+        parent: flyerClip
+        x: island.flyerParentX - flyerClip.x
+        y: island.flyerParentY - flyerClip.y
         visible: island.timeMoving
-        z: island.z + 1
-        text: island.glance.time || island.miniClock
+        text: island.layoutGlance.time || island.miniClock
         // The island's own colour: in its parent, it would take the window's.
         color: island.palette.windowText
         font.pointSize: island.textPoints
@@ -2400,11 +3151,115 @@ Item {
         font.features: { "tnum": 1 }
     }
 
+    // A picture of what was there, going up out of view as the island changes size (changeOverCheck),
+    // where it was on the screen, and never past the island's edges.
+    Item {
+        anchors.fill: parent
+        clip: true
+        z: 1
+        Image {
+            id: changeGhost
+            objectName: "changeGhost"
+            visible: island.changePhase === "out" || island.changePhase === "outOfMini"
+            cache: false
+            x: island.ghostFromX - island.x
+            // Out of the micro island to an override, its time shrinks and fades where it is; any
+            // other way, what was there goes up.
+            readonly property bool shrinks: island.changePhase === "outOfMini"
+            y: shrinks ? 0 : -height * island.contentOut
+            scale: shrinks ? 1 - 0.5 * island.contentOut : 1
+            opacity: shrinks ? 1 - island.contentOut : 1
+            smooth: shrinks
+        }
+    }
+
+    // Out of the micro island to an override: the override as it's laid out, live, in two halves,
+    // each with its edge of the island as it is at its new size, and each showing only on its own
+    // side of where the time was, fading out on the way there: they come out from behind it as the
+    // island grows, as the idle island's sides do.
+    TimeSide {
+        objectName: "outOfMiniLeft"
+        visible: island.changePhase === "outOfMini"
+        active: visible
+        timeAt: "right"
+        z: 1
+        width: Math.max(0, Math.min(island.width, island.holeLeft))
+        height: parent.height
+        ShaderEffectSource {
+            sourceItem: island.changePhase === "outOfMini" ? idleSlide : null
+            hideSource: island.changePhase === "outOfMini"
+            live: true
+            sourceRect: Qt.rect(0, 0, island.width / 2, island.height)
+            width: island.width / 2
+            height: island.height
+            x: -(island.size.w - island.width) / 2
+        }
+    }
+    TimeSide {
+        id: outOfMiniRight
+        objectName: "outOfMiniRight"
+        visible: island.changePhase === "outOfMini"
+        active: visible
+        timeAt: "left"
+        z: 1
+        x: Math.max(0, Math.min(island.width, island.holeRight))
+        width: Math.max(0, island.width - x)
+        height: parent.height
+        ShaderEffectSource {
+            sourceItem: island.changePhase === "outOfMini" ? idleSlide : null
+            live: true
+            sourceRect: Qt.rect(island.width / 2, 0, island.width / 2, island.height)
+            width: island.width / 2
+            height: island.height
+            x: island.width / 2 + (island.size.w - island.width) / 2 - outOfMiniRight.x
+        }
+    }
+
+    // Into the micro island from an override: the picture of it twice, what was left of the time
+    // with the island's left edge and what was right of it with the right edge, each showing only
+    // on its own side of the time and fading out on the way there, as the idle island's sides do.
+    TimeSide {
+        objectName: "intoMiniLeft"
+        visible: island.changePhase === "intoMini"
+        active: visible
+        timeAt: "right"
+        z: 1
+        width: Math.max(0, island.miniLeftEdge)
+        height: parent.height
+        Image {
+            source: changeGhost.source
+            cache: false
+            smooth: false
+        }
+    }
+    TimeSide {
+        id: intoMiniRight
+        objectName: "intoMiniRight"
+        visible: island.changePhase === "intoMini"
+        active: visible
+        timeAt: "left"
+        z: 1
+        x: Math.min(island.width, island.miniRightEdge)
+        width: Math.max(0, island.width - x)
+        height: parent.height
+        Image {
+            source: changeGhost.source
+            cache: false
+            smooth: false
+            x: island.width - changeGhost.width - intoMiniRight.x
+        }
+    }
+
     // The ultra-compact layout: the time, and the mic and camera dots while they're in use.
     Slide {
+        id: miniSlide
         objectName: "miniSlide"
-        shown: island.mini
+        shown: island.shownMini
         slides: false
+        forced: (island.changePhase === "out" || island.changePhase === "in" || island.changePhase === "intoMini") && island.arriving === "mini"
+        rise: island.riseOf("mini")
+        // Its time never shows past the island's edges.
+        clip: true
         Row {
             id: miniRow
             anchors.horizontalCenter: parent.horizontalCenter
@@ -2651,6 +3506,7 @@ Item {
                 aurPackages: island.aurPackages
                 aurHelper: island.aurHelper
                 btDevices: island.btDevices
+                bluetooth: island.bluetooth
                 onUpgradeRequested: {
                     island.open = false
                     island.upgradeRequested()
@@ -2658,6 +3514,11 @@ Item {
                 onAurUpgradeRequested: {
                     island.open = false
                     island.aurUpgradeRequested()
+                }
+                updater: island.updater
+                onIslandUpgradeRequested: {
+                    island.open = false
+                    island.islandUpgradeRequested()
                 }
                 lyrics: island.lyrics
                 holidays: island.holidays
@@ -2699,6 +3560,7 @@ Item {
                 musicTint: island.coverTinted ? island.coverTint : palette.brightText
                 accentTint: island.musicTint
                 timer: island.timer
+                timers: island.timers
                 weather: island.weather
                 calendar: island.calendar
                 showQuickButtons: island.systemControls

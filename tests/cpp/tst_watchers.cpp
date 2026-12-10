@@ -9,6 +9,7 @@
 #include "jobwatcher.h"
 #include "notificationwatcher.h"
 #include "plasmasettings.h"
+#include "printjobs.h"
 #include "updateswatcher.h"
 
 #include <QDir>
@@ -450,6 +451,43 @@ private Q_SLOTS:
         QCOMPARE(list.at(1).toMap().value(QStringLiteral("battery")).toInt(), 12);
         QCOMPARE(list.at(1).toMap().value(QStringLiteral("path")).toString(), QStringLiteral("/org/bluez/hci0/dev_A"));
         QVERIFY(!list.at(1).toMap().contains(QStringLiteral("connected")));
+
+        // Paired and not connected; the speaker isn't paired.
+        QVERIFY(BluetoothWatcher::pairedDevices(objects).isEmpty());
+        BluezInterfaces keyboard;
+        keyboard.insert(QStringLiteral("org.bluez.Device1"), {{QStringLiteral("Alias"), QStringLiteral("Keyboard")},
+                                                              {QStringLiteral("Icon"), QStringLiteral("input-keyboard")},
+                                                              {QStringLiteral("Paired"), true}, {QStringLiteral("Connected"), false}});
+        objects.insert(QDBusObjectPath(QStringLiteral("/org/bluez/hci0/dev_D")), keyboard);
+        earbuds[QStringLiteral("org.bluez.Device1")].insert(QStringLiteral("Paired"), true);
+        objects.insert(QDBusObjectPath(QStringLiteral("/org/bluez/hci0/dev_A")), earbuds);
+        const QVariantList paired = BluetoothWatcher::pairedDevices(objects);
+        QCOMPARE(paired.size(), 1);
+        QCOMPARE(paired.at(0).toMap().value(QStringLiteral("name")).toString(), QStringLiteral("Keyboard"));
+        QCOMPARE(paired.at(0).toMap().value(QStringLiteral("icon")).toString(), QStringLiteral("input-keyboard"));
+        QCOMPARE(paired.at(0).toMap().value(QStringLiteral("path")).toString(), QStringLiteral("/org/bluez/hci0/dev_D"));
+        QVERIFY(!paired.at(0).toMap().contains(QStringLiteral("battery")));
+        QCOMPARE(BluetoothWatcher::connectedDevices(objects).size(), 2);
+    }
+
+    // CUPS's job states: what each is called, and which are done and how.
+    void printJobStates()
+    {
+        QCOMPARE(PrintJobs::stateName(3), QStringLiteral("pending"));
+        QCOMPARE(PrintJobs::stateName(4), QStringLiteral("held"));
+        QCOMPARE(PrintJobs::stateName(5), QStringLiteral("processing"));
+        QCOMPARE(PrintJobs::stateName(6), QStringLiteral("stopped"));
+        QVERIFY(!PrintJobs::isDone(5));
+        QVERIFY(!PrintJobs::isDone(6));
+        QVERIFY(PrintJobs::isDone(7));
+        QVERIFY(PrintJobs::isDone(9));
+        QVERIFY(PrintJobs::endedWell(9));
+        QVERIFY(!PrintJobs::endedWell(7));
+        QVERIFY(!PrintJobs::endedWell(8));
+        // Off, it asks nothing and has nothing.
+        PrintJobs jobs;
+        QVERIFY(!jobs.enabled());
+        QVERIFY(jobs.jobs().isEmpty());
     }
 
     void blurRegionIsRounded()

@@ -26,6 +26,8 @@ Row {
     }
     // Connected Bluetooth devices: the emptiest battery shows as a badge on the Bluetooth button.
     property var devices: []
+    // BluetoothWatcher, for the paired devices, connecting them and pairing a new one; null without it.
+    property var bluetooth: null
     readonly property var btSummary: L.bluetoothSummary(devices)
     // A tab the panel should switch to (the volume button opens the mixer).
     signal tabRequested(string tab)
@@ -132,15 +134,28 @@ Row {
         id: bluetoothComp
         QuickButton {
             objectName: "qb-bluetooth"
-            label: quick.btSummary.label + " (right-click for connected devices)"
+            label: quick.btSummary.label + " (right-click for devices)"
             badge: quick.btSummary.badge
             onRightClicked: btPopup.open()
             BluetoothDevices {
                 id: btPopup
                 objectName: "btPopup"
                 devices: quick.devices
+                paired: quick.bluetooth ? quick.bluetooth.paired : []
+                connecting: quick.bluetooth ? quick.bluetooth.connecting : []
                 y: parent.height + 8
                 x: parent.width - width
+                onConnectRequested: path => {
+                    if (quick.bluetooth)
+                        quick.bluetooth.connectDevice(path)
+                }
+                // The wizard is a window of its own: out of the way of it.
+                onPairRequested: {
+                    if (quick.bluetooth)
+                        quick.bluetooth.pairDevice()
+                    btPopup.close()
+                    quick.closeRequested()
+                }
             }
             on: SystemStatus.bluetooth
             iconName: "network-bluetooth-activated"

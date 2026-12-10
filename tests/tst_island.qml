@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import QtQuick.Controls as QQC
 import "../qml"
 import "../qml/logic.js" as L
 
@@ -70,6 +71,38 @@ Item {
         Island { x: 100; y: 20; systemControls: false }
     }
 
+    Component {
+        id: shiftedComp
+        Item {
+            width: 1100
+            height: 520
+            property alias island: isl
+            Island {
+                id: isl
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.horizontalCenterOffset: shift
+                screenMiddle: parent.width / 2 - x
+                systemControls: false
+            }
+        }
+    }
+
+    Component {
+        id: timersComp
+        TimersModel {}
+    }
+
+    Component {
+        id: fakeUpdater
+        QtObject {
+            property bool supported: true
+            property string state: "current"
+            property var changes: []
+            property string blocked: ""
+            property string version: "abc1234"
+        }
+    }
+
     TestCase {
         name: "Island"
         when: windowShown
@@ -91,6 +124,32 @@ Item {
             for (let i = 0; i < n; ++i)
                 shown.push(Object.assign({ startMs: 0, title: "Copying", descriptionValue2: "/home/alnyz/Downloads/file" + i + ".bin", percent: 50 }, extra || {}))
             return { shown: shown, count: n, percent: 57 }
+        }
+
+        // A document being printed is a job too: a printer on its tile, and its pause and cancel.
+        function test_print_job_in_the_jobs() {
+            const { island } = make(null)
+            const asked = []
+            island.jobControlled.connect((id, action) => asked.push(id + " " + action))
+            const job = Object.assign(L.printJobProps({ id: 12, title: "Q3.pdf", printer: "HL-L2350DW", state: "processing", sheets: 1, pages: 4 }), { id: "print-12", startMs: 0 })
+            island.jobs = { shown: [job, { id: "3", startMs: 0, title: "Copying", percent: 5 }], count: 2, percent: 15 }
+            island.jobControls = L.printControls([{ id: 12, state: "processing" }])
+            tryCompare(island, "activity", "jobs")
+            mouseMove(island, 10, 10)
+            tryCompare(island, "mode", "peek")
+            const list = findChild(island, "jobsList")
+            const texts = []
+            const walk = item => { for (const c of item.children) { if (c.text !== undefined) texts.push(String(c.text)); walk(c) } }
+            walk(list)
+            verify(texts.includes("Q3.pdf"), JSON.stringify(texts))
+            verify(texts.some(t => t.startsWith("Printing on HL-L2350DW · page 2 of 4")), JSON.stringify(texts))
+            const pause = findChild(island, "jobPause0")
+            tryCompare(pause, "visible", true)
+            mouseClick(pause)
+            compare(asked, ["print-12 pause"])
+            wait(Qt.styleHints.mouseDoubleClickInterval + 50)
+            mouseClick(findChild(island, "jobCancel0"))
+            compare(asked, ["print-12 pause", "print-12 cancel"])
         }
 
         function test_job_controls() {
@@ -124,6 +183,35 @@ Item {
             mouseClick(findChild(island, "jobCancel0"))
             compare(asked.slice(2), ["3 resume", "3 cancel"])
             compare(findChild(island, "jobCancel1").visible, false)
+        }
+
+        // How near the pointer comes before it goes up, and how far before it comes back, are settings.
+        function test_mini_island_distances_can_be_set() {
+            const { island } = make(null)
+            island.dodge = true
+            island.windowsBehind = bigWindow
+            island.miniWhenHidden = true
+            tryCompare(island, "height", island.sizes.mini.h)
+            island.miniApproach = 40
+            island.miniRetreat = 100
+            island.pointer = Qt.point(island.x + island.width + 45, island.y + 4)
+            compare(island.miniPointedAt, false)
+            island.pointer = Qt.point(island.x + island.width + 35, island.y + 4)
+            verify(island.miniPointedAt)
+            tryCompare(island, "lift", 1)
+            island.pointer = Qt.point(island.x + island.width + 95, island.y + 4)
+            wait(300)
+            compare(island.lift, 1)
+            island.pointer = Qt.point(island.x + island.width + 105, island.y + 4)
+            tryCompare(island, "lift", 0)
+            // Never coming back nearer than what sends it up.
+            island.miniRetreat = 20
+            compare(island.miniZoneMargin, 40)
+            island.pointer = Qt.point(island.x + island.width + 35, island.y + 4)
+            tryCompare(island, "lift", 1)
+            island.pointer = Qt.point(island.x + island.width + 38, island.y + 4)
+            wait(300)
+            compare(island.lift, 1)
         }
 
         // Closing, a level keeps to the island's sides as it shrinks towards the middle, and is gone
@@ -510,8 +598,8 @@ Item {
             b.muted = true
             compare(findChild(findChild(island, "glanceVolume1"), "volumeIcon").source, "audio-volume-muted")
             island.glances = ({ time: true, volumes: false })
-            compare(row.visible, false)
-            compare(findChild(island, "glanceTime").visible, true)
+            tryCompare(row, "visible", false)
+            tryCompare(findChild(island, "glanceTime"), "visible", true)
         }
 
         function test_volume_alert_shows_every_output_in_use() {
@@ -746,7 +834,7 @@ Item {
             island.calendar = { upNext: () => [{ title: "Gym", start: new Date(2026, 9, 23, 17, 0), end: new Date(2026, 9, 23, 18, 0), allDay: false }] }
             island.refreshGlance()
             compare(island.glance.kind, "event")
-            compare(findChild(island, "glanceTitle").text, "Gym")
+            tryCompare(findChild(island, "glanceTitle"), "text", "Gym")
             compare(findChild(island, "glanceDetail").text, "in 25 min")
         }
 
@@ -850,12 +938,17 @@ Item {
 
         function test_idle_shows_next_task_and_ticks_it() {
             const { island } = make(null)
+            settle(island)
+            const idleWidth = island.width
             const todos = createTemporaryObject(todoFake, stage)
             island.todos = todos
             island.refreshGlance()
             compare(island.glance.kind, "todo")
-            compare(findChild(island, "glanceTitle").text, "Send invoice")
-            tryCompare(island, "width", island.px(250))
+            const title = findChild(island, "todoTitle")
+            tryCompare(title, "text", "Send invoice")
+            // The idle island's size.
+            settle(island)
+            compare(island.width, idleWidth)
             let ticked = ""
             island.todoDone.connect(id => ticked = id)
             mouseClick(findChild(island, "glanceTodoCheck"))
@@ -876,7 +969,9 @@ Item {
             island.refreshGlance()
             const join = findChild(island, "glanceJoin")
             tryCompare(join, "visible", true)
-            tryCompare(island, "width", island.px(290))
+            // Once it has opened and the event has come down.
+            settle(island)
+            compare(island.width, island.px(290))
             mouseClick(join)
             compare(link, "https://meet.google.com/x")
             compare(island.open, false)
@@ -1091,7 +1186,7 @@ Item {
         function test_switching_activity_shows_it_for_a_moment() {
             const { island } = make(null)
             // Long enough to look at it, even on a slow first run.
-            island.activityFlashTime = 1500
+            island.activityFlashTime = 2500
             island.battery = 60
             island.glances = ({ time: true, battery: true, activityChange: true })
             island.desktops = desks(2)
@@ -1123,7 +1218,7 @@ Item {
             tryVerify(() => island.glance.kind === "clock", 3000)
             island.kdeActivity = ({ id: "2", name: "Games", icon: "" })
             compare(island.glance.kind, "clock")
-            compare(findChild(island, "glanceTime").visible, true)
+            tryCompare(findChild(island, "glanceTime"), "visible", true)
             // Off, a switch changes nothing; with one desktop there's no pager.
             island.glances = ({ time: true, battery: true })
             island.kdeActivity = ({ id: "1", name: "Work", icon: "" })
@@ -1161,8 +1256,8 @@ Item {
             const centre = middle.mapToItem(island, middle.width / 2, 0).x
             verify(Math.abs(centre - island.width / 2) <= 1, centre + " vs " + island.width / 2)
             tryVerify(() => island.glance.kind === "clock", 3000)
-            compare(middle.visible, false)
-            compare(findChild(island, "glanceTime").visible, true)
+            tryCompare(middle, "visible", false)
+            tryCompare(findChild(island, "glanceTime"), "visible", true)
         }
 
         function test_switching_desktop_with_the_pager_shows_the_idle_island() {
@@ -1369,11 +1464,15 @@ Item {
             tryCompare(island, "width", island.px(230))
             island.newNotifications = 3
             tryVerify(() => island.width > island.px(230))
+            settle(island)
             const chip = findChild(island, "historyChip")
             const row = findChild(island, "glanceRow")
             const chipX = chip.mapToItem(island, 0, 0).x
             const rowEnd = row.mapToItem(island, row.width, 0).x
             verify(chipX >= rowEnd, chipX + " >= " + rowEnd)
+            // The event stays in the island's middle.
+            const rowMiddle = row.mapToItem(island, row.width / 2, 0).x
+            verify(Math.abs(rowMiddle - island.width / 2) <= 1, rowMiddle + " vs " + island.width / 2)
         }
 
         function test_pills_give_way_to_overrides() {
@@ -1385,15 +1484,16 @@ Item {
             island.todos = { nextOpen: { id: "t", text: "Send invoice" } }
             island.refreshGlance()
             compare(island.glance.kind, "todo")
+            // Under a task they keep their places, unseen; new notifications stay.
+            const shows = name => { let o = 1; for (let it = findChild(island, name); it && it !== island; it = it.parent) o *= it.visible ? it.opacity : 0; return o > 0 }
             for (const name of ["musicPill", "timerPill", "jobsPill"])
-                tryCompare(findChild(island, name), "visible", false, 1000, name)
-            // New notifications stay.
-            compare(findChild(island, "historyChip").visible, true)
+                tryVerify(() => !shows(name), 1000, name)
+            tryVerify(() => shows("historyChip"), 2000)
             settle(island)
             compare(island.width, island.sizes.idle.w)
             island.todos = null
             island.refreshGlance()
-            tryCompare(findChild(island, "musicPill"), "visible", true)
+            tryVerify(() => shows("musicPill"))
         }
 
         function test_preview_shows_every_glance_thats_on() {
@@ -1495,6 +1595,40 @@ Item {
             compare(island.activity, "timer")
             compare(findChild(island, "timerText").text, "4:32")
             compare(findChild(island, "dots").visible, false)
+        }
+
+        // Several timers: the one that ends first, "+N" for the others, and a row each on hover.
+        function test_several_timers() {
+            const { island } = make(null)
+            const timers = createTemporaryObject(timersComp, island)
+            island.timers = timers
+            island.timer = Qt.binding(() => timers.soonest)
+            timers.start(10, "Tea")
+            timers.start(3)
+            compare(island.activity, "timer")
+            compare(island.mode, "compact")
+            compare(island.timerCount, 2)
+            compare(findChild(island, "timerText").text, "3:00")
+            const more = findChild(island, "timerMore")
+            tryCompare(more, "visible", true)
+            compare(more.text, "+1")
+            mouseMove(island, island.width / 2, island.height / 2)
+            tryCompare(island, "mode", "peek")
+            tryCompare(island, "height", 22 + 2 * 42)
+            compare(findChild(island, "timersList").visible, true)
+            compare(findChild(island, "peekTimerToggle").visible, false)
+            compare(findChild(island, "peekTimerTime-0").text, "10:00")
+            compare(findChild(island, "peekTimerTime-1").text, "3:00")
+            mouseClick(findChild(island, "peekTimerToggle-0"))
+            compare(timers.timers[0].paused, true)
+            // One left: as before.
+            timers.remove(timers.timers[1])
+            compare(island.timerCount, 1)
+            compare(findChild(island, "timersList").visible, false)
+            tryCompare(island, "height", 60)
+            // The right-click menu's timers start another.
+            island.pickMenu("timers", 5)
+            compare(timers.count, 2)
         }
 
         function test_cycles_between_activities() {
@@ -1665,6 +1799,8 @@ Item {
         }
         function settle(island) {
             // What the idle island shows is laid out a frame later, and the width follows it.
+            // And done changing over to or from an override.
+            tryVerify(() => island.changePhase === "", 2000)
             waitForRendering(island, 100)
             tryVerify(() => island.width === island.size.w && island.height === island.size.h)
             waitForRendering(island, 100)
@@ -1737,7 +1873,13 @@ Item {
             mouseMove(findChild(island, "glanceTime"))
             wait(600)
             compare(island.mode, "idle")
-            const pill = findChild(island, data.tag + "Pill")
+            const pill = findChild(island, data.tag + "Pill"), shape = findChild(island, data.tag + "PillShape")
+            // Not from just above or below the pill, though that's still the island.
+            verify(shape.height < pill.height - 2)
+            mouseMove(pill, pill.width / 2, (pill.height - shape.height) / 4)
+            wait(600)
+            compare(island.mode, "idle")
+            compare(island.pointedAt, "")
             mouseMove(pill, pill.width / 2, pill.height / 2)
             wait(250)
             compare(island.mode, "idle")
@@ -1916,7 +2058,7 @@ Item {
         function middleOnScreen(item) { return item.mapToItem(stage, item.width / 2, 0).x - stage.width / 2 }
         function settleShift(island) {
             settle(island)
-            tryVerify(() => Math.abs(island.shift - (island.mode === "idle" ? island.idleShift : 0)) < 0.01)
+            tryVerify(() => Math.abs(island.shift - (island.mode === "idle" ? island.idleShiftNow : 0)) < 0.01)
             waitForRendering(island, 100)
         }
 
@@ -2067,7 +2209,14 @@ Item {
                 what = findChild(island, "idleArt")
             }
             settleShift(island)
-            verify(Math.abs(middleOnScreen(what)) <= 1, "it's " + middleOnScreen(what) + " from the middle")
+            if (data.event) {
+                // An override is in the island's middle, and the island keeps the idle island's centre.
+                const inIsland = what.mapToItem(island, what.width / 2, 0).x - island.width / 2
+                verify(Math.abs(inIsland) <= 1, "it's " + inIsland + " from the island's middle")
+                verify(Math.abs(island.shift - island.idleCenterShift) < 0.01, island.shift + " vs " + island.idleCenterShift)
+            } else {
+                verify(Math.abs(middleOnScreen(what)) <= 1, "it's " + middleOnScreen(what) + " from the middle")
+            }
             verify(what.mapToItem(island, 0, 0).x >= 0)
             // The pills give way to an override; an animation leaves them room.
             if (data.event) {
@@ -2216,11 +2365,42 @@ Item {
             compare(island.open, false)
         }
 
+        // The right-click menu keeps the idle island's width and place, unless it needs more.
+        function test_menu_keeps_the_idle_islands_size() {
+            const { island } = make(null)
+            island.glances = ({ time: true, battery: true })
+            island.battery = 50
+            island.centered = "middle"
+            island.idleWidth = 420
+            settle(island)
+            tryCompare(island, "width", island.idleW)
+            verify(island.idleW > island.menuLeastWidth, island.idleW)
+            const x = island.x, shift = island.shift
+            mouseMove(island, 10, 10)
+            mouseClick(island, 10, 10, Qt.RightButton)
+            compare(island.mode, "menu")
+            tryCompare(island, "height", island.sizes.menu.h)
+            compare(island.width, island.idleW)
+            compare(island.shift, shift)
+            compare(island.x, x)
+            island.menuOpen = false
+            settle(island)
+            // Narrower than the menu: as wide as the menu needs.
+            island.idleWidth = 180
+            settle(island)
+            verify(island.idleW < island.menuLeastWidth, island.idleW)
+            mouseMove(island, 10, 10)
+            mouseClick(island, 10, 10, Qt.RightButton)
+            compare(island.mode, "menu")
+            tryCompare(island, "width", island.menuLeastWidth)
+            compare(island.shift, 0)
+        }
+
         function test_menu_glances_go_down_and_options_fade_in_from_the_top() {
             const { island } = make(null)
             island.glances = ({ time: true })
             settle(island)
-            const idle = findChild(island, "idleSlide"), shift = idle.transform[0]
+            const idle = findChild(island, "idleSlide"), shift = idle.offset
             compare(shift.y, 0)
             mouseMove(island, 10, 10)
             mouseClick(island, 10, 10, Qt.RightButton)
@@ -3328,12 +3508,678 @@ Item {
             compare(island.open, false)
         }
 
+        // The island itself has a row above the AUR, and a new version counts in the glance.
+        function test_updates_tab_has_the_island_itself() {
+            const { island } = make(null)
+            island.glances = ({ events: true, battery: true, time: true, weather: true, updates: true })
+            island.updates = 0
+            island.aurUpdates = 0
+            const updater = createTemporaryObject(fakeUpdater, island)
+            island.updater = updater
+            island.requestedTab = "updates"
+            island.open = true
+            tryVerify(() => findChild(island, "islandUpdatesStatus") !== null)
+            const row = findChild(island, "islandUpdates"), status = findChild(island, "islandUpdatesStatus"), button = findChild(island, "islandUpgrade")
+            compare(row.visible, true)
+            compare(row.height, 34)
+            compare(status.text, "up to date")
+            const changes = findChild(island, "islandChanges"), issue = findChild(island, "islandUpdateIssue")
+            compare(changes.visible, false)
+            compare(issue.visible, false)
+            compare(button.visible, false)
+            // Above the AUR, in the same column.
+            const aur = findChild(island, "aurStatus")
+            verify(aur.mapToItem(null, 0, 0).y > row.mapToItem(null, 0, 0).y + row.height)
+            compare(Math.round(aur.parent.mapToItem(null, 0, 0).x), Math.round(row.mapToItem(null, 0, 0).x))
+            updater.changes = ["One", "Two"]
+            updater.state = "available"
+            compare(status.text, "2 new changes")
+            tryCompare(button, "visible", true)
+            // What's new, as in Settings.
+            compare(changes.visible, true)
+            compare(changes.text, "• One\n• Two")
+            compare(issue.visible, false)
+            // What stands in the way, in a yellow box.
+            updater.blocked = "changes"
+            compare(button.visible, false)
+            compare(issue.visible, true)
+            verify(findChild(island, "islandUpdateIssueText").text.includes("commit or stash"))
+            updater.blocked = ""
+            compare(issue.visible, false)
+            // A check that didn't work says so in the box.
+            updater.state = "failed"
+            compare(issue.visible, true)
+            compare(status.text, "couldn't check")
+            updater.state = "available"
+            compare(issue.visible, false)
+            const asked = []
+            island.islandUpgradeRequested.connect(() => asked.push("island"))
+            tryVerify(() => island.width === island.size.w && island.height === island.size.h)
+            mouseClick(button)
+            compare(asked, ["island"])
+            compare(island.open, false)
+            // It counts with the AUR's, the number glowing yellow.
+            island.refreshGlance()
+            compare(island.glance.updates, 0)
+            compare(island.glance.aurUpdates, 1)
+            compare(island.glance.selfUpdate, true)
+            const count = findChild(island, "glanceAurUpdates")
+            tryVerify(() => count.visible)
+            compare(count.color, Qt.color(L.SELF_UPDATE_COLOR))
+            island.aurUpdates = 2
+            island.refreshGlance()
+            compare(island.glance.aurUpdates, 3)
+            updater.state = "current"
+            island.refreshGlance()
+            compare(island.glance.aurUpdates, 2)
+            compare(island.glance.selfUpdate, false)
+            verify(count.color !== Qt.color(L.SELF_UPDATE_COLOR))
+        }
+
+        // An override coming or going: what's there goes up out of view as the island compacts to the
+        // micro island's size in its centre, then the new rises in as it opens, keeping the idle
+        // island's centre. Nothing shows past the island's edges.
+        function test_override_changes_over() {
+            // Placed as Main.qml places it: its middle at the screen's, moved by its shift.
+            const island = createTemporaryObject(shiftedComp, stage).island
+            island.glances = ({ time: true, battery: true, weather: true, deviceLow: true })
+            island.battery = 50
+            island.weather = { temperature: 21, code: 0 }
+            island.idleWidth = 60
+            island.centered = "middle"
+            settle(island)
+            tryVerify(() => island.width === island.sizes.idle.w)
+            verify(Math.abs(island.idleShift) >= 1, "the idle island is off the screen's middle: " + island.idleShift)
+            const idle = findChild(island, "idleSlide")
+            verify(idle.clip)
+            verify(findChild(island, "miniSlide").clip)
+            const centre = island.x + island.width / 2
+            const idleWidth = island.width
+            island.btDevices = [{ name: "Noise Earbuds", battery: 9, icon: "audio-headset", path: "/x" }]
+            island.refreshGlance()
+            compare(island.glance.kind, "deviceLow")
+            // A picture of the glances goes up while the island changes straight to its new size,
+            // never smaller than either, with the override waiting above out of view.
+            const ghost = findChild(island, "changeGhost")
+            tryCompare(island, "changePhase", "out", 500)
+            compare(island.ghostFrom, idle)
+            compare(island.shownGlance.kind, "deviceLow")
+            compare(island.size.w, island.px(230))
+            let up = false, least = island.width, centred = true, early = false
+            tryVerify(() => {
+                if (island.changePhase === "out") {
+                    least = Math.min(least, island.width)
+                    if (ghost.y < -5)
+                        up = true
+                    if (idle.rise !== -island.barHeight)
+                        early = true
+                    if (Math.abs(island.x + island.width / 2 - centre) > 1)
+                        centred = false
+                }
+                return island.changePhase === "in"
+            }, 1500)
+            verify(up)
+            verify(!early)
+            verify(centred)
+            verify(least >= idleWidth - 0.5, least + " vs " + idleWidth)
+            // Then the override comes down from the top: once the glances have gone up and the island
+            // is most of the way to its new size.
+            compare(island.contentOut, 1)
+            verify(island.openProgress >= 0.8, island.openProgress)
+            compare(island.shownGlance.kind, "deviceLow")
+            verify(idle.rise < 0, idle.rise)
+            compare(findChild(island, "glanceTitle").text, "Noise Earbuds")
+            tryCompare(island, "changePhase", "", 1000)
+            compare(idle.rise, 0)
+            tryCompare(island, "width", island.px(230))
+            verify(Math.abs(island.x + island.width / 2 - centre) <= 1, (island.x + island.width / 2) + " vs " + centre)
+            // And back, the same way.
+            island.btDevices = []
+            island.refreshGlance()
+            tryCompare(island, "changePhase", "out", 500)
+            tryVerify(() => island.changePhase === "in", 1000)
+            compare(island.shownGlance.kind, "clock")
+            verify(idle.rise < 0, idle.rise)
+            tryCompare(island, "changePhase", "", 1500)
+            compare(island.shownGlance.kind, "clock")
+            tryCompare(island, "width", idleWidth)
+            verify(Math.abs(island.x + island.width / 2 - centre) <= 1)
+        }
+
+        // The next task is the idle island's size, its check mark at the left end, the task after it.
+        function test_todo_is_the_idle_islands_size() {
+            const { island } = make(null)
+            // Its width follows its glances, not the least width.
+            island.idleWidth = 60
+            island.newNotifications = 3
+            settle(island)
+            const idleWidth = island.width
+            const todos = createTemporaryObject(todoFake, stage)
+            island.todos = todos
+            island.refreshGlance()
+            settle(island)
+            compare(island.width, idleWidth)
+            const check = findChild(island, "glanceTodoCheck"), title = findChild(island, "todoTitle")
+            compare(Math.round(check.mapToItem(island, 0, 0).x), 12)
+            verify(title.mapToItem(island, 0, 0).x > check.mapToItem(island, check.width, 0).x)
+            // The glances under it don't show.
+            const shows = name => { let o = 1; for (let it = findChild(island, name); it && it !== island; it = it.parent) o *= it.visible ? it.opacity : 0; return o > 0 }
+            compare(shows("glanceTime"), false)
+            compare(shows("historyChip"), true)
+            // A long one is cut short before new notifications at the right end.
+            todos.nextOpen = { id: "t2", text: "Write the quarterly report for the whole team, with every chart and table", done: false }
+            island.refreshGlance()
+            settle(island)
+            compare(island.width, idleWidth)
+            verify(title.width < title.implicitWidth)
+            const count = findChild(island, "glance-notifications")
+            verify(count.visible)
+            verify(title.mapToItem(island, title.width, 0).x <= count.mapToItem(island, 0, 0).x - island.px(7) + 0.5,
+                   title.mapToItem(island, title.width, 0).x + " vs " + count.mapToItem(island, 0, 0).x)
+            // The idle island's size follows its glances, though they don't show.
+            island.glances = Object.assign({}, island.glances, { weather: true })
+            island.weather = { temperature: 21, code: 0 }
+            island.refreshGlance()
+            settle(island)
+            verify(island.width > idleWidth, island.width + " vs " + idleWidth)
+            compare(island.shownGlance.kind, "todo")
+            compare(Math.round(check.mapToItem(island, 0, 0).x), 12)
+        }
+
+        // Between two things that both show new notifications, their chip moves from where it was to
+        // where it's going, instead of going up and coming down with the rest. A moment's flash of
+        // the Activity doesn't show it at all.
+        function test_new_notifications_move_to_their_place() {
+            const island = createTemporaryObject(shiftedComp, stage).island
+            island.glances = ({ time: true, deviceLow: true, activityChange: true })
+            island.newNotifications = 3
+            island.activityFlashTime = 3000
+            settle(island)
+            const chip = findChild(island, "historyChip"), flyer = findChild(island, "chipFlyer")
+            verify(chip.visible)
+            const from = chip.mapToItem(stage, 0, 0)
+            island.btDevices = [{ name: "Noise Earbuds", battery: 9, icon: "audio-headset", path: "/x" }]
+            island.refreshGlance()
+            tryVerify(() => island.chipFlying, 1000)
+            compare(chip.opacity, 0)
+            verify(flyer.visible)
+            // Smoothly, with the island's edge it keeps to (its spring included), never jumping.
+            let last = flyer.mapToItem(stage, 0, 0).x, steady = true, upOrDown = false
+            tryVerify(() => {
+                if (island.chipFlying) {
+                    const at = flyer.mapToItem(stage, 0, 0)
+                    if (Math.abs(at.x - last) > 30)
+                        steady = false
+                    if (Math.abs(at.y - from.y) > 0.5)
+                        upOrDown = true
+                    last = at.x
+                }
+                return !island.chipFlying && island.changePhase === "" && island.settled
+            }, 3000)
+            verify(steady)
+            verify(!upOrDown)
+            compare(chip.opacity, 1)
+            const to = chip.mapToItem(stage, 0, 0)
+            verify(Math.abs(to.x - from.x) > 5, from.x + " to " + to.x)
+            verify(Math.abs(last - to.x) < 2, last + " vs " + to.x)
+            // An Activity's flash: no chip.
+            island.btDevices = []
+            island.refreshGlance()
+            settle(island)
+            island.kdeActivity = ({ id: "1", name: "Work", icon: "" })
+            island.kdeActivity = ({ id: "2", name: "Games", icon: "" })
+            tryVerify(() => island.shownGlance.kind === "activity", 2000)
+            settle(island)
+            compare(findChild(island, "glance-notifications").visible, false)
+        }
+
+        // An override going into the micro island goes as the idle island's sides do: the time comes
+        // down from the top in the middle, and what was on either side of it closes in with the
+        // island's edges and goes behind it. Nothing goes up.
+        function test_override_into_the_micro_island() {
+            const island = createTemporaryObject(shiftedComp, stage).island
+            island.glances = ({ time: true, deviceLow: true })
+            island.btDevices = [{ name: "Noise Earbuds", battery: 9, icon: "audio-headset", path: "/x" }]
+            island.refreshGlance()
+            settle(island)
+            compare(island.shownGlance.kind, "deviceLow")
+            const wide = island.width
+            island.miniWhenHidden = true
+            island.dodge = true
+            island.windowsBehind = bigWindow
+            compare(island.mini, true)
+            tryCompare(island, "changePhase", "intoMini", 1000)
+            const left = findChild(island, "intoMiniLeft"), right = findChild(island, "intoMiniRight"), mini = findChild(island, "miniSlide")
+            compare(findChild(island, "changeGhost").visible, false)
+            verify(left.visible && right.visible)
+            let down = false, upward = false, lastRise = mini.rise, closing = true, lastLeft = left.width
+            tryVerify(() => {
+                if (island.changePhase === "intoMini") {
+                    if (mini.rise < -1)
+                        down = true
+                    if (mini.rise < lastRise - 0.01)
+                        upward = true
+                    lastRise = mini.rise
+                    // Each side ends where the time starts.
+                    if (Math.abs(left.width - island.miniLeftEdge) > 0.5 || Math.abs(right.x - island.miniRightEdge) > 0.5)
+                        closing = false
+                }
+                return island.changePhase === ""
+            }, 2000)
+            verify(down)
+            verify(!upward)
+            verify(closing)
+            compare(island.shownMini, true)
+            compare(mini.rise, 0)
+            compare(island.width, island.sizes.mini.w)
+            verify(island.width < wide)
+        }
+
+        // A moment's wait before any change-over (settleTime), everything as it is, like a debounce:
+        // what's wanted by then is what comes. An override that changes in the meantime is the one
+        // that shows; one that goes and comes straight back brings no change-over at all.
+        function test_waits_to_know_what_to_show() {
+            const { island } = make(null)
+            island.glances = ({ time: true, deviceLow: true, events: true })
+            settle(island)
+            const width = island.width
+            island.btDevices = [{ name: "Noise Earbuds", battery: 9, icon: "audio-headset", path: "/x" }]
+            island.refreshGlance()
+            compare(island.changePhase, "settle")
+            // An event soon, which comes first, a moment later.
+            wait(40)
+            compare(island.changePhase, "settle")
+            compare(island.shownGlance.kind, "clock")
+            compare(island.width, width)
+            island.now = () => new Date(2026, 9, 23, 16, 58)
+            island.calendar = { upNext: () => [{ title: "Sync", start: new Date(2026, 9, 23, 17, 0), end: new Date(2026, 9, 23, 18, 0), allDay: false }] }
+            island.refreshGlance()
+            compare(island.glance.kind, "event")
+            const kinds = []
+            tryVerify(() => {
+                if (island.changePhase !== "settle" && island.changePhase !== "capture")
+                    kinds.push(island.shownGlance.kind)
+                return island.changePhase === "" && island.settled
+            }, 3000)
+            verify(!kinds.includes("deviceLow"), JSON.stringify(kinds))
+            compare(island.shownGlance.kind, "event")
+            compare(findChild(island, "glanceTitle").text, "Sync")
+            // Going and coming straight back: nothing happens.
+            const before = island.width
+            island.calendar = { upNext: () => [] }
+            island.refreshGlance()
+            compare(island.changePhase, "settle")
+            wait(30)
+            island.calendar = { upNext: () => [{ title: "Sync", start: new Date(2026, 9, 23, 17, 0), end: new Date(2026, 9, 23, 18, 0), allDay: false }] }
+            island.refreshGlance()
+            let moved = false
+            const t0 = Date.now()
+            while (Date.now() - t0 < 500) {
+                if (island.changePhase === "out" || island.changePhase === "in" || island.width !== before)
+                    moved = true
+                wait(10)
+            }
+            verify(!moved)
+            compare(island.shownGlance.kind, "event")
+        }
+
+        function test_override_from_the_micro_island() {
+            const { island } = make(null)
+            island.glances = ({ time: true, deviceLow: true })
+            island.btDevices = [{ name: "Noise Earbuds", battery: 9, icon: "audio-headset", path: "/x" }]
+            island.refreshGlance()
+            island.dodge = true
+            island.windowsBehind = bigWindow
+            island.miniWhenHidden = true
+            tryCompare(island, "shownMini", true)
+            tryCompare(island, "changePhase", "", 1500)
+            tryCompare(island, "height", island.sizes.mini.h)
+            const mini = findChild(island, "miniSlide")
+            // The pointer at the edge keeps it out.
+            island.revealDelay = 5000
+            island.edgeX = middleOf(island)
+            island.revealed = true
+            compare(island.mini, false)
+            compare(island.timeMoving, false)
+            // After a moment's wait, a change-over.
+            compare(island.changePhase, "settle")
+            tryVerify(() => island.changePhase === "capture" || island.changePhase === "outOfMini", 500)
+            compare(island.leaving, "mini")
+            compare(island.arriving, "idle")
+            // As the idle island's sides come out: the override comes out from behind the time with the
+            // island's edges, in two halves, and the time, which it doesn't show, shrinks and fades.
+            const ghost = findChild(island, "changeGhost"), left = findChild(island, "outOfMiniLeft"), right = findChild(island, "outOfMiniRight")
+            tryCompare(island, "changePhase", "outOfMini", 500)
+            compare(island.ghostFrom, mini)
+            verify(left.visible && right.visible)
+            let up = false, sides = true, lastLeft = left.width
+            tryVerify(() => {
+                if (island.changePhase === "outOfMini") {
+                    // The time shrinks and fades where it is.
+                    if (ghost.scale < 0.9 && ghost.opacity < 0.9 && Math.abs(ghost.y) < 0.5)
+                        up = true
+                    // Each side ends where the time was, then the gap closes.
+                    if (left.width < lastLeft - 0.5 && island.holeClosing === 0)
+                        sides = false
+                    lastLeft = left.width
+                }
+                return island.changePhase === ""
+            }, 2000)
+            verify(up)
+            verify(sides)
+            compare(island.shownMini, false)
+            tryCompare(island, "changePhase", "", 1000)
+            tryCompare(island, "width", island.px(230))
+            compare(findChild(island, "glanceTitle").text, "Noise Earbuds")
+            island.edgeX = -1
+            island.revealed = false
+            compare(island.mini, true)
+            tryVerify(() => island.changePhase === "capture" || island.changePhase === "intoMini", 500)
+            compare(island.leaving, "idle")
+            compare(island.arriving, "mini")
+            // Into the micro island as the idle island's sides go: its time comes down from the top.
+            tryVerify(() => island.changePhase === "intoMini", 1000)
+            verify(mini.rise < 0, mini.rise)
+            compare(island.ghostFrom, findChild(island, "idleSlide"))
+            tryCompare(island, "changePhase", "", 1500)
+            compare(island.shownMini, true)
+            tryCompare(island, "width", island.sizes.mini.w)
+        }
+
+        // Into the micro island, the time moves from where it is, however the island last came out:
+        // here it never has, so the moving time hasn't been anywhere yet. With an override put away
+        // the same, though the island came out through a change-over.
+        function test_time_moves_from_where_it_is_into_the_micro_island_data() {
+            return [{ tag: "glances", away: false }, { tag: "override put away", away: true }]
+        }
+        function test_time_moves_from_where_it_is_into_the_micro_island(data) {
+            const island = createTemporaryObject(shiftedComp, stage).island
+            island.glances = ({ time: true, battery: true, deviceLow: true })
+            island.battery = 50
+            island.hideOverrideScroll = true
+            island.miniWhenHidden = true
+            if (data.away) {
+                island.btDevices = [{ name: "Noise Earbuds", battery: 9, icon: "audio-headset", path: "/x" }]
+                island.refreshGlance()
+                tryCompare(island, "changePhase", "", 2000)
+                mouseWheel(island, island.width / 2, island.height / 2, 0, 120)
+                tryCompare(island, "changePhase", "", 2000)
+            }
+            settle(island)
+            const time = findChild(island, "glanceTime"), flyer = findChild(island, "timeFlyer")
+            const was = time.mapToItem(stage, 0, 0)
+            island.dodge = true
+            island.windowsBehind = bigWindow
+            compare(island.mini, true)
+            verify(island.timeMoving)
+            const start = flyer.mapToItem(stage, 0, 0)
+            verify(Math.abs(start.x - was.x) <= 1 && Math.abs(start.y - was.y) <= 1, start + " vs " + was)
+            // And in one smooth line, never a jump.
+            let last = start.x
+            tryVerify(() => {
+                const x = flyer.mapToItem(stage, 0, 0).x
+                if (Math.abs(x - last) > 40)
+                    fail("jumped from " + last + " to " + x)
+                last = x
+                return !island.timeMoving
+            }, 1000)
+        }
+
+        // Brought out from behind a window, it stays out with the pointer on it while it changes over,
+        // compacting or not, however often: the pointer still counts as on it where it was.
+        function test_stays_out_under_the_pointer_while_changing_over() {
+            const { island } = make(null)
+            island.glances = ({ time: true, deviceLow: true })
+            island.hideOverrideScroll = true
+            island.revealDelay = 100
+            island.btDevices = [{ name: "Noise Earbuds", battery: 9, icon: "audio-headset", path: "/x" }]
+            island.refreshGlance()
+            island.dodge = true
+            island.windowsBehind = bigWindow
+            compare(island.tucked, true)
+            island.edgeX = middleOf(island)
+            tryCompare(island, "revealed", true, 1000)
+            island.edgeX = -1
+            settle(island)
+            compare(island.shownGlance.kind, "deviceLow")
+            // Near the override's right end: past where the glances will end.
+            const wide = island.width
+            mouseMove(island, island.width - 15, island.height / 2)
+            verify(island.hovered)
+            let lost = false
+            const watch = () => { if (!island.hovered || !island.revealed) lost = true }
+            // Up, down and up again, before it settles: it narrows to the glances, but the pointer
+            // still counts as on it where it was, and clicks there are its.
+            mouseWheel(island, island.width - 15, island.height / 2, 0, 120)
+            tryVerify(() => { watch(); return island.changePhase === "in" }, 1500)
+            verify(island.width < wide - 20, island.width + " vs " + wide)
+            verify(L.pointIn(Qt.point(island.hoverHeld.x + wide - 15, island.y + 5), island.inputRect, 0))
+            mouseWheel(island, island.width / 2, island.height / 2, 0, -120)
+            tryVerify(() => { watch(); return island.changePhase === "in" }, 1500)
+            mouseWheel(island, island.width / 2, island.height / 2, 0, 120)
+            // Until it has settled: then it's narrower than where the pointer is.
+            tryVerify(() => {
+                if (island.settled && !island.holdingHover)
+                    return true
+                watch()
+                return false
+            }, 3000)
+            verify(!lost)
+            // Settled, it's narrower than where the pointer is: it goes, as with the pointer off it.
+            tryCompare(island, "revealed", false, 2000)
+        }
+
+        function test_scrolling_back_and_forth_with_real_timing() {
+            const { island } = make(null)
+            island.glances = ({ time: true, todo: true })
+            island.todos = createTemporaryObject(todoFake, stage)
+            island.hideOverrideScroll = true
+            island.miniWhenHidden = true
+            island.revealDelay = 100
+            island.dodge = true
+            island.windowsBehind = bigWindow
+            island.refreshGlance()
+            tryCompare(island, "shownMini", true, 2000)
+            tryVerify(() => island.settled, 2000)
+            island.edgeX = middleOf(island)
+            tryCompare(island, "revealed", true, 1000)
+            island.edgeX = -1
+            tryVerify(() => island.settled && island.changePhase === "" && !island.shownMini, 3000)
+            compare(island.shownGlance.kind, "todo")
+            const full = island.width
+            const at = Qt.point(Math.round(island.width * 0.47), Math.round(island.height * 0.6))
+            mouseMove(island, at.x, at.y)
+            verify(island.hovered)
+            wait(700)
+            let least = full, hoverLost = false, closed = false
+            const watch = () => {
+                least = Math.min(least, island.width)
+                if (!island.hovered)
+                    hoverLost = true
+                if (!island.revealed)
+                    closed = true
+            }
+            const scroll = (up, after) => {
+                const t0 = Date.now()
+                while (Date.now() - t0 < after) {
+                    watch()
+                    wait(5)
+                }
+                mouseWheel(island, at.x, at.y, 0, up ? 120 : -120)
+            }
+            scroll(true, 0)
+            scroll(false, 171)
+            scroll(true, 738)
+            scroll(false, 292)
+            tryVerify(() => { watch(); return island.changePhase === "" && island.settled }, 3000)
+            const t1 = Date.now()
+            while (Date.now() - t1 < 900) {
+                watch()
+                wait(10)
+            }
+            verify(least > full - 2, "it shrank to " + least + " of " + full)
+            verify(!hoverLost)
+            verify(!closed)
+            compare(island.overrideAway, false)
+            compare(island.shownGlance.kind, "todo")
+        }
+
+        // An Activity's flash coming out of the micro island in place of a task is as wide as any:
+        // the glances that showed under the task give back their room, though they stopped showing
+        // while the island was hidden.
+        function test_activity_flash_from_the_micro_island_after_a_task() {
+            const flash = viaMini => {
+                const island = createTemporaryObject(shiftedComp, stage).island
+                island.activityFlashTime = 3000
+                island.glanceLayout = L.glanceLayout('{"left":["activity","desktops","jobs"],"center":["time"],"right":["weather","music","timer","updates","battery","notifications"]}')
+                island.glances = ({ activity: false, activityChange: true, battery: false, desktopChange: true, desktops: true, deviceLow: true, events: true,
+                                    notifications: true, time: true, todo: true, updates: true, volumes: true, weather: true })
+                island.newNotifications = 2
+                island.desktops = [{ id: "a", name: "1", number: 1, current: true }, { id: "b", name: "2", number: 2, current: false }, { id: "c", name: "3", number: 3, current: false }]
+                island.kdeActivity = ({ id: "1", name: "Work", icon: "" })
+                island.todos = createTemporaryObject(todoFake, stage)
+                island.refreshGlance()
+                settle(island)
+                if (viaMini) {
+                    island.miniWhenHidden = true
+                    island.dodge = true
+                    island.windowsBehind = bigWindow
+                    tryVerify(() => island.shownMini && island.changePhase === "" && !findChild(island, "idleSlide").visible, 3000)
+                    // The switch: the desktop first, which brings it out, then the Activity.
+                    island.desktops = [{ id: "a", name: "1", number: 1, current: false }, { id: "b", name: "2", number: 2, current: true }, { id: "c", name: "3", number: 3, current: false }]
+                    compare(island.mini, false)
+                    wait(78)
+                    island.windowsBehind = []
+                }
+                island.kdeActivity = ({ id: "2", name: "Gaming", icon: "" })
+                tryVerify(() => island.shownGlance.kind === "activity" && island.changePhase === "" && island.settled, 3000)
+                const left = findChild(island, "glanceLeft")
+                return { width: island.width, left: left.width }
+            }
+            const direct = flash(false), fromMini = flash(true)
+            compare(fromMini.left, direct.left)
+            compare(fromMini.width, direct.width)
+        }
+
+        // Troubleshooting: what each element is doing, at each animation's start and end and every
+        // frame in between, and nothing at all with it off.
+        function test_debug_log_tracks_elements_and_animations() {
+            const { island } = make(null)
+            island.glances = ({ time: true, deviceLow: true })
+            settle(island)
+            compare(island.debugAnimating, false)
+            const snap = island.debugElements()
+            verify(snap.includes("idleSlide@"), snap)
+            verify(snap.includes("glanceTime@"), snap)
+            // Unnamed ones too, by their type (and text or icon), after the named one around them.
+            verify(/idleSlide>[A-Za-z]+@/.test(snap), snap)
+            verify(island.debugIsland().includes("w=" + island.width.toFixed(1)))
+            island.btDevices = [{ name: "Noise Earbuds", battery: 9, icon: "audio-headset", path: "/x" }]
+            island.refreshGlance()
+            verify(island.debugAnimating)
+            tryVerify(() => island.changePhase === "in", 2000)
+            const during = island.debugElements()
+            verify(during.includes("glanceTitle@"), during)
+            settle(island)
+            compare(island.debugAnimating, false)
+        }
+
+        // Scrolling up on an override puts it away: it goes up and the glances come down from above.
+        // Down brings it back, after the glances have gone. Not the volume.
+        function test_scroll_puts_an_override_away() {
+            const { island } = make(null)
+            island.glances = ({ time: true, deviceLow: true })
+            island.hideOverrideScroll = true
+            island.btDevices = [{ name: "Noise Earbuds", battery: 9, icon: "audio-headset", path: "/x" }]
+            island.refreshGlance()
+            tryCompare(island, "changePhase", "", 1500)
+            tryCompare(island, "width", island.px(230))
+            let volume = 0
+            island.volumeStep.connect(n => volume += n)
+            const idle = findChild(island, "idleSlide")
+            mouseWheel(island, island.width / 2, island.height / 2, 0, 120)
+            compare(island.overrideAway, true)
+            // The override goes up as the island changes straight to the glances' size: no smaller
+            // than that but for the spring's dip past it, never down to the micro island's.
+            let least = island.width
+            tryVerify(() => {
+                if (island.changePhase === "out")
+                    least = Math.min(least, island.width)
+                return island.changePhase === "in"
+            }, 1000)
+            verify(least >= island.idleW - 0.1 * (island.px(230) - island.idleW), least + " vs " + island.idleW)
+            compare(island.shownGlance.kind, "clock")
+            // From the top.
+            verify(idle.rise < 0)
+            tryCompare(island, "changePhase", "", 1000)
+            compare(island.glance.kind, "deviceLow")
+            tryCompare(island, "width", island.idleW)
+            verify(island.width < island.px(230))
+            // Up again: nothing more.
+            mouseWheel(island, island.width / 2, island.height / 2, 0, 120)
+            compare(island.changePhase, "")
+            // Down: back.
+            mouseWheel(island, island.width / 2, island.height / 2, 0, -120)
+            compare(island.overrideAway, false)
+            tryCompare(island, "changePhase", "", 1500)
+            compare(island.shownGlance.kind, "deviceLow")
+            tryCompare(island, "width", island.px(230))
+            compare(volume, 0)
+            // Put away only while it shows: hidden in the micro island, it's back to the override.
+            mouseWheel(island, island.width / 2, island.height / 2, 0, 120)
+            compare(island.overrideAway, true)
+            tryCompare(island, "changePhase", "", 1500)
+            island.dodge = true
+            island.windowsBehind = bigWindow
+            island.miniWhenHidden = true
+            compare(island.mini, true)
+            // From the glances, the time moves to the micro island as usual.
+            compare(island.timeMoving, true)
+            compare(island.changePhase, "")
+            tryCompare(island, "overrideAway", false)
+            tryCompare(island, "timeMoving", false, 1000)
+            compare(island.changePhase, "")
+            compare(island.shownMini, true)
+            // The override is what's under it now, for when it comes out.
+            compare(island.shownGlance.kind, "deviceLow")
+            island.revealDelay = 5000
+            island.edgeX = middleOf(island)
+            island.revealed = true
+            // Out of it to the override: a change-over (a picture of it taken first).
+            verify(["settle", "capture", "out"].includes(island.changePhase), island.changePhase)
+            compare(island.timeMoving, false)
+            tryCompare(island, "changePhase", "", 1500)
+            compare(island.shownGlance.kind, "deviceLow")
+            island.edgeX = -1
+            island.revealed = false
+            island.dodge = false
+            island.miniWhenHidden = false
+            tryCompare(island, "changePhase", "", 1500)
+            // Folded away, the same.
+            mouseWheel(island, island.width / 2, island.height / 2, 0, 120)
+            compare(island.overrideAway, true)
+            tryCompare(island, "changePhase", "", 1500)
+            island.dodge = true
+            island.windowsBehind = bigWindow
+            compare(island.tucked, true)
+            tryCompare(island, "overrideAway", false)
+            island.dodge = false
+            tryCompare(island, "changePhase", "", 1500)
+            tryVerify(() => island.shownGlance.kind === "deviceLow")
+            // Without the override the wheel is the volume's again.
+            island.btDevices = []
+            island.refreshGlance()
+            tryCompare(island, "changePhase", "", 1500)
+            mouseWheel(island, island.width / 2, island.height / 2, 0, 120)
+            compare(volume, 1)
+        }
+
         function test_low_bluetooth_device_glance() {
             const { island } = make(null)
             island.btDevices = [{ name: "Noise Earbuds", battery: 9, icon: "audio-headset", path: "/x" }]
             island.refreshGlance()
             compare(island.glance.kind, "deviceLow")
-            compare(findChild(island, "glanceTitle").text, "Noise Earbuds")
+            tryCompare(findChild(island, "glanceTitle"), "text", "Noise Earbuds")
             compare(findChild(island, "glanceDetail").text, "9%")
             tryCompare(island, "width", island.px(230))
         }
@@ -3680,6 +4526,26 @@ Item {
             mouseClick(findChild(island, "tab-home"))
             compare(panel.tab, "home")
             compare(island.wantsKeyboard, false)
+        }
+
+        // The pages' menu can reach past the panel's edge; it takes clicks there too.
+        function test_more_menu_takes_clicks_past_the_panels_edge() {
+            const { island } = make()
+            const panel = openPanel(island)
+            compare(island.inputExtra.length, 0)
+            mouseClick(findChild(island, "tab-more"))
+            const menu = findChild(island, "moreMenu")
+            compare(menu.visible, true)
+            compare(island.inputExtra.length, 1)
+            const r = island.inputExtra[0]
+            const at = menu.mapToItem(island.parent, 0, 0)
+            compare(Qt.rect(Math.round(r.x), Math.round(r.y), r.width, r.height), Qt.rect(Math.round(at.x), Math.round(at.y), menu.width, menu.height))
+            mouseClick(findChild(island, "menu-shelf"))
+            compare(menu.visible, false)
+            compare(island.inputExtra.length, 0)
+            island.open = false
+            tryCompare(island, "open", false)
+            compare(island.inputExtra.length, 0)
         }
 
         function test_pages_can_be_off_and_moved() {

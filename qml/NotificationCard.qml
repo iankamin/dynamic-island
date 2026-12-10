@@ -37,6 +37,10 @@ Item {
     signal actionClicked(string key)
     signal replied(string text)
     signal closeRequested()
+    // Scrolled or swiped away: up marks it read, down leaves it unread (as its X does).
+    signal swipedAway(bool read)
+    property real swipeAccum: 0
+    property bool swiped: false
     signal configureRequested()
     // Clicked open to its whole text, which counts as reading it.
     signal expandedByClick()
@@ -106,6 +110,17 @@ Item {
             anchors.fill: parent
             acceptedButtons: Qt.LeftButton | Qt.MiddleButton
             cursorShape: card.note.hasDefault || card.note.desktopEntry ? Qt.PointingHandCursor : Qt.ArrowCursor
+            // Scrolling or swiping on it puts it away, once: up as read, down as unread.
+            onWheel: wheel => {
+                if (card.swiped)
+                    return
+                const r = L.wheelSteps(card.swipeAccum, L.scrollAmount(wheel.angleDelta.y, wheel.inverted))
+                card.swipeAccum = r.accum
+                if (r.steps === 0)
+                    return
+                card.swiped = true
+                card.swipedAway(r.steps > 0)
+            }
             // A click on one whose text doesn't all show shows it all first; the next one opens it.
             onClicked: mouse => {
                 if (mouse.button === Qt.MiddleButton) {

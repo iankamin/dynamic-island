@@ -13,7 +13,7 @@ const BAND = 80;
 const EDGE = 2;
 // How far down the pointer is followed, for the small island shown while it hides: deep enough for
 // it and the zone around it that keeps it away once pointed at (Island.qml, miniZoneMargin).
-const POINTER_BAND = 160;
+const POINTER_BAND = 360;
 
 let island = null;
 let windows = "[]";

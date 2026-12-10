@@ -4,6 +4,7 @@ import "logic.js" as L
 
 // The first-run tour on the pill: one card per step of L.TOUR.
 Slide {
+    id: card
     // The Island this card belongs to.
     property var island: null
     shown: island.mode === "tour"
@@ -14,7 +15,7 @@ Slide {
         y: 18
         width: 28
         height: 28
-        source: parent.step.icon
+        source: card.step.icon
         color: palette.accent
         isMask: true
     }
@@ -28,7 +29,7 @@ Slide {
         Text {
             objectName: "tourTitle"
             width: parent.width
-            text: parent.parent.step.title
+            text: card.step.title
             color: palette.windowText
             font.pixelSize: 14
             font.weight: Font.DemiBold
@@ -36,7 +37,7 @@ Slide {
         Text {
             objectName: "tourBody"
             width: parent.width
-            text: parent.parent.step.body
+            text: card.step.body
             color: palette.text
             font.pixelSize: 12
             wrapMode: Text.WordWrap

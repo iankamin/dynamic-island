@@ -653,6 +653,15 @@ QQC.ApplicationWindow {
                         checked: win.prefs.behaviour.idleScroll
                         onToggled: win.prefs.behaviour.idleScroll = checked
                     }
+                    QQC.CheckBox {
+                        objectName: "hideOverride"
+                        text: "Hide override: scroll up on one to hide it"
+                        checked: win.prefs.behaviour.hideOverride
+                        onToggled: win.prefs.behaviour.hideOverride = checked
+                    }
+                    Hint {
+                        text: "Scrolling up on an override sends it up out of view and brings the glances down in its place; scrolling down brings it back. Another override shows as usual. While an override shows, scrolling does this instead of changing the volume."
+                    }
                 }
             }
 
@@ -1419,10 +1428,61 @@ QQC.ApplicationWindow {
                                                                                    ? Math.max(0, miniPicker.indexOfValue(miniPicker.current)) : 5)
                         }
                     }
+                    Field {
+                        Layout.leftMargin: Kirigami.Units.gridUnit * 2
+                        label: "Approach proximity"
+                        enabled: win.prefs.behaviour.dodgeWindows && win.prefs.behaviour.miniWhenHidden
+                        SliderRow {
+                            objectName: "miniApproach"
+                            from: 0; to: 300; step: 5; suffix: " px"
+                            value: win.prefs.behaviour.miniApproach
+                            // Return Proximity is never less: it goes up with it, or along with
+                            // it either way while they're linked.
+                            onMoved: v => {
+                                win.prefs.behaviour.miniApproach = v
+                                if (win.prefs.behaviour.miniLinked || win.prefs.behaviour.miniRetreat < v)
+                                    win.prefs.behaviour.miniRetreat = v
+                            }
+                        }
+                    }
+                    Field {
+                        Layout.leftMargin: Kirigami.Units.gridUnit * 2
+                        label: "Return Proximity"
+                        enabled: win.prefs.behaviour.dodgeWindows && win.prefs.behaviour.miniWhenHidden
+                        SliderRow {
+                            objectName: "miniRetreat"
+                            from: 0; to: 300; step: 5; suffix: " px"
+                            value: Math.max(win.prefs.behaviour.miniRetreat, win.prefs.behaviour.miniApproach)
+                            // Linked, it moves Approach Proximity too, down as well as up.
+                            least: win.prefs.behaviour.miniLinked ? from : win.prefs.behaviour.miniApproach
+                            onMoved: v => {
+                                win.prefs.behaviour.miniRetreat = v
+                                if (win.prefs.behaviour.miniLinked)
+                                    win.prefs.behaviour.miniApproach = v
+                            }
+                        }
+                        QQC.ToolButton {
+                            objectName: "miniLinked"
+                            checkable: true
+                            checked: win.prefs.behaviour.miniLinked
+                            icon.name: checked ? "link" : "remove-link"
+                            display: QQC.AbstractButton.IconOnly
+                            text: checked ? "Unlink from Approach Proximity" : "Link to Approach Proximity"
+                            QQC.ToolTip.visible: hovered
+                            QQC.ToolTip.text: checked ? "Linked: the two move together. Click to set them apart."
+                                                      : "Link: keep Return Proximity the same as Approach Proximity"
+                            QQC.ToolTip.delay: 500
+                            onToggled: {
+                                win.prefs.behaviour.miniLinked = checked
+                                if (checked)
+                                    win.prefs.behaviour.miniRetreat = win.prefs.behaviour.miniApproach
+                            }
+                        }
+                    }
                     Hint {
                         Layout.leftMargin: Kirigami.Units.gridUnit
                         enabled: win.prefs.behaviour.dodgeWindows
-                        text: "The island shrinks to just the time, or an animation, and the mic and camera dots while they're in use. Pointing at it sends it up off the screen, so you can click what's behind it; waiting at the edge above it grows it back into the island. It doesn't show over full-screen apps."
+                        text: "The island shrinks to just the time, or an animation, and the mic and camera dots while they're in use. When the pointer comes within the approach proximity of it, it goes up off the screen, so you can click what's behind it; it comes back once the pointer is further away than the return distance, never less than the approach. Waiting at the edge above it grows it back into the island. It doesn't show over full-screen apps."
                     }
                     QQC.CheckBox {
                         objectName: "fullScreenEdge"
@@ -1483,6 +1543,18 @@ QQC.ApplicationWindow {
                         text: L.REPO_URL.replace(/^https:\/\//, "")
                     }
                     Hint { text: "Where updates come from, what's changed, and where to report a problem." }
+                }
+                Section {
+                    title: "Troubleshooting"
+                    QQC.CheckBox {
+                        objectName: "debugLog"
+                        text: "Log what the island does"
+                        checked: win.prefs.behaviour.debugLog
+                        onToggled: win.prefs.behaviour.debugLog = checked
+                    }
+                    Hint {
+                        text: "Writes your scrolls on the island, each change in what it does, and where every element on it is at each animation's start and end and every frame in between, to its log, to help track down a problem. Read it with journalctl --user -u dynamic-island; the lines start with island-debug. It writes a lot: leave it off otherwise."
+                    }
                 }
                 Section {
                     title: "Getting started"
@@ -1746,6 +1818,8 @@ QQC.ApplicationWindow {
         property int value
         property int step: 1
         property string suffix
+        // The lowest it can be moved to, when that's more than from: the handle stops there.
+        property int least: from
         signal moved(int v)
         QQC.Slider {
             Layout.preferredWidth: 200
@@ -1754,7 +1828,11 @@ QQC.ApplicationWindow {
             stepSize: row.step
             snapMode: row.step > 1 ? QQC.Slider.SnapAlways : QQC.Slider.NoSnap
             value: row.value
-            onMoved: row.moved(Math.round(value / row.step) * row.step)
+            onMoved: {
+                row.moved(Math.max(row.least, Math.round(value / row.step) * row.step))
+                // Back to what it was set to, should that differ from where it was dragged.
+                value = Qt.binding(() => row.value)
+            }
         }
         QQC.Label {
             text: row.value + row.suffix

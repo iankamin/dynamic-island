@@ -1,7 +1,13 @@
 import QtQuick
+import "logic.js" as L
 
 QtObject {
     id: timer
+
+    // What it's called: the name it was given, or else how long it was set for.
+    property string name: ""
+    property real lengthMs: 0
+    readonly property string label: name !== "" ? name : pomodoro ? "Pomodoro" : L.timerLength(lengthMs)
 
     property var now: () => Date.now()
     readonly property real remainingMs: remaining
@@ -32,6 +38,7 @@ QtObject {
         pomodoro = false
         phase = ""
         round = 0
+        lengthMs = minutes * 60000
         begin(minutes)
     }
 
@@ -93,6 +100,22 @@ QtObject {
         else
             return
         durationMs += minutes * 60000
+        tick()
+    }
+
+    // Typed or scrolled on the timer: how long is left now. Nothing left ends it.
+    function setRemaining(ms) {
+        if (!running && !paused)
+            return
+        if (ms <= 0) {
+            reset()
+            return
+        }
+        if (running)
+            endMs = now() + ms
+        else
+            pausedRemainingMs = ms
+        durationMs = Math.max(durationMs, ms)
         tick()
     }
 

@@ -40,19 +40,28 @@ Window {
             updateShapes()
             return
         }
-        InputRegion.set(root, island.inputRect)
+        // Something open in the panel can reach past its edge: that takes clicks too.
+        if (island.inputExtra.length > 0)
+            InputRegion.setShapes(root, [Object.assign({ input: !island.mini, blur: island.blurShows }, island.outline)].concat(root.extraShapes()),
+                                  island.blurBehind && island.translucent)
+        else
+            InputRegion.set(root, island.inputRect)
+    }
+    // Only for clicks: what they are has its own background.
+    function extraShapes() {
+        return island.inputExtra.map(r => ({ rect: r, radius: 0, ear: 0, topR: 0, input: true, blur: false }))
     }
     // The blur follows the island's outline as it's drawn, the notch's curves out at the top included.
     function updateBlur() {
-        if (prefs.host.enabled)
-            updateShapes()
+        if (prefs.host.enabled || island.inputExtra.length > 0)
+            updateInputRegion()
         else
             InputRegion.setBlur(root, island.outline, island.blurBehind && island.translucent && island.blurShows)
     }
     // The island and its notifications together. As the ultra-compact layout the island takes no
     // clicks, and once it has faded nothing behind it is blurred.
     function updateShapes() {
-        InputRegion.setShapes(root, [Object.assign({ input: !island.mini, blur: island.blurShows }, island.outline)].concat(stack.shapes()),
+        InputRegion.setShapes(root, [Object.assign({ input: !island.mini, blur: island.blurShows }, island.outline)].concat(stack.shapes()).concat(root.extraShapes()),
                               island.blurBehind && island.translucent)
     }
 
@@ -339,6 +348,8 @@ Window {
 
     BluetoothWatcher {
         id: btWatcher
+        onConnectFailed: name => root.alert({ kind: "job", ok: false, title: "Couldn't connect" + (name ? " " + name : ""),
+                                              body: "Make sure it's on and in range, then try again." }, 5000)
         onDeviceChanged: d => {
             if (prefs.show.devices && !island.open)
                 root.alert(Object.assign({ kind: "device" }, d), 4000)
@@ -361,6 +372,23 @@ Window {
         onFailed: (job, error) => root.queueAlert({ kind: "job", ok: false, title: L.jobFailTitle(job), body: job.name + (error ? " · " + error : ""), folder: job.folder }, 4000)
     }
     readonly property bool jobsOn: prefs.show.jobs && (!root.hosting || root.host.jobsShown)
+    // Documents being printed are jobs too, which the pill shows and can pause, resume and cancel.
+    PrintJobs {
+        id: printJobs
+        enabled: root.jobsOn
+        onJobsChanged: {
+            if (prefs.behaviour.debugLog)
+                console.log("island-debug print jobs " + JSON.stringify(jobs))
+            for (const j of jobs)
+                jobsModel.update(L.PRINT_KEY + j.id, L.printJobProps(j))
+        }
+        // As KDE's jobs end: 0 done, 1 cancelled (no alert), anything else failed.
+        onFinished: (id, title, printer, ok, cancelled) => {
+            if (prefs.behaviour.debugLog)
+                console.log("island-debug print finished " + JSON.stringify({ id: id, title: title, printer: printer, ok: ok, cancelled: cancelled }))
+            jobsModel.end(L.PRINT_KEY + id, cancelled ? 1 : ok ? 0 : 2, ok ? "" : printer ? "on " + printer : "")
+        }
+    }
     onJobsOnChanged: if (!jobsOn) jobsModel.clear()
 
     // Every alert goes through here. Over a full-screen app only the kinds chosen in Settings show.
@@ -430,6 +458,18 @@ Window {
 
     IslandUpdater {
         id: islandUpdater
+    }
+    // Checked like the other updates: soon after starting, then every half hour.
+    Timer {
+        interval: 30 * 60 * 1000
+        repeat: true
+        running: islandUpdater.supported
+        onTriggered: if (islandUpdater.state !== "checking" && islandUpdater.state !== "updating") islandUpdater.check()
+    }
+    Timer {
+        interval: 10000
+        running: islandUpdater.supported
+        onTriggered: if (islandUpdater.state === "") islandUpdater.check()
     }
 
     Terminals { id: terminals }
@@ -520,11 +560,15 @@ Window {
         }
     }
 
-    TimerModel {
+    // Several timers at once; the island shows the one that ends first.
+    TimersModel {
         id: timerModel
-        onFinished: Notifier.timerDone()
-        onPhaseFinished: (ended, next) => {
-            const m = L.pomodoroMessage(ended, next, next === "work" ? workMinutes : next === "longBreak" ? longBreakMinutes : breakMinutes)
+        onFinished: t => {
+            const m = L.timerDoneMessage(t.name, t.lengthMs)
+            Notifier.timerDone(m.title, m.body)
+        }
+        onPhaseFinished: (t, ended, next) => {
+            const m = L.pomodoroMessage(ended, next, next === "work" ? t.workMinutes : next === "longBreak" ? t.longBreakMinutes : t.breakMinutes)
             Notifier.timerDone(m.title, m.body)
         }
     }
@@ -656,7 +700,8 @@ Window {
         activityPills: prefs.behaviour.activityPills
         coverTinted: coverColor.valid
         coverTint: coverColor.valid ? coverColor.color : "transparent"
-        timer: timerModel
+        timer: timerModel.soonest
+        timers: timerModel
         weather: weatherSource
         calendar: calendarSource
         sound: soundSource
@@ -720,8 +765,13 @@ Window {
             root.host.close(hostId)
             stack.remove(hostId)
         }
-        jobControls: plasmaHelper.jobs
-        onJobControlled: (id, action) => plasmaHelper.control(id, action)
+        jobControls: Object.assign({}, plasmaHelper.jobs, L.printControls(printJobs.jobs))
+        onJobControlled: (id, action) => {
+            if (id.startsWith("print-"))
+                printJobs.control(Number(id.slice(6)), action)
+            else
+                plasmaHelper.control(id, action)
+        }
         links: L.parseLinks(prefs.tools.links)
         colors: L.toList(prefs.tools.colors)
         onColorPickRequested: SystemStatus.pickColor()
@@ -742,9 +792,13 @@ Window {
         swipeHold: prefs.behaviour.swipeHoldSeconds * 1000
         openOnHover: prefs.behaviour.openOnHover
         idleScroll: prefs.behaviour.idleScroll
+        hideOverrideScroll: prefs.behaviour.hideOverride
+        debugLogging: prefs.behaviour.debugLog
         dodge: prefs.behaviour.dodgeWindows
         miniWhenHidden: prefs.behaviour.miniWhenHidden
         miniShows: prefs.behaviour.miniShows || "time"
+        miniApproach: prefs.behaviour.miniApproach
+        miniRetreat: prefs.behaviour.miniRetreat
         pointer: dodgeWatcher.pointer
         fullScreenEdge: prefs.behaviour.fullScreenEdge
         windowsBehind: dodgeWatcher.windows
@@ -780,8 +834,14 @@ Window {
         aurPackages: updatesWatcher.aurPackages
         aurHelper: updatesWatcher.aurHelper
         btDevices: btWatcher.devices
+        bluetooth: btWatcher
         onUpgradeRequested: root.checkOpened(updatesWatcher.upgrade(prefs.behaviour.terminal))
         onAurUpgradeRequested: root.checkOpened(updatesWatcher.upgradeAur(prefs.behaviour.terminal))
+        updater: islandUpdater
+        onIslandUpgradeRequested: {
+            islandUpdater.update(prefs.behaviour.terminal)
+            root.checkOpened(islandUpdater.state === "updating")
+        }
         idleAnimation: prefs.idle.animation || "builtin:aurora"
         animateOnHoverOnly: prefs.idle.animateOnHoverOnly
         userIdle: SystemStatus.userIdle
@@ -817,6 +877,7 @@ Window {
             calendarSource.refreshIfStale()
         }
         onInputRectChanged: root.updateInputRegion()
+        onInputExtraChanged: root.updateInputRegion()
         onOutlineChanged: root.updateBlur()
         onBlurShowsChanged: root.updateBlur()
         coveredByFullScreen: fullScreen.active
@@ -868,6 +929,13 @@ Window {
             root.host.close(id)
             stack.remove(id)
         }
+        // Up reads it, as a click would; down leaves it among the new ones, as its X does.
+        onSwiped: (id, read) => {
+            if (read)
+                root.markRead(id)
+            root.host.close(id)
+            stack.remove(id)
+        }
         onConfigured: id => root.host.configure(id)
         appSettings: root.hosting ? appNotifySettings : null
         noteRules: root.noteRules
@@ -886,7 +954,9 @@ Window {
     readonly property bool takesKeyboard: island.wantsKeyboard && island.takesKeyboard
     onWantsKeyboardChanged: InputRegion.setKeyboard(root, wantsKeyboard, takesKeyboard)
     onTakesKeyboardChanged: InputRegion.setKeyboard(root, wantsKeyboard, takesKeyboard)
-    readonly property bool wantsFront: island.wantsFront || (fullScreen.active && stack.front)
+    // In front of everything, windows kept above others included, when it can come out over
+    // full-screen apps (Settings → General → Hiding); otherwise only while it shows over one.
+    readonly property bool wantsFront: prefs.behaviour.fullScreenEdge || island.wantsFront || (fullScreen.active && stack.front)
     onWantsFrontChanged: InputRegion.setLayer(root, wantsFront)
 
     // The tour waits until startup's burst of alerts is over.

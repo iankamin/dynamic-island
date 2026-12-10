@@ -17,6 +17,29 @@ TestCase {
 
     function init() { t = 0 }
 
+    // Typed or scrolled on the timer: what's left now, running or paused; nothing left ends it.
+    function test_set_remaining() {
+        const timer = make()
+        timer.setRemaining(60000)
+        compare(timer.running, false)
+        timer.start(5)
+        t = 60000
+        timer.tick()
+        timer.setRemaining(600000)
+        compare(timer.remainingMs, 600000)
+        compare(timer.endMs, 660000)
+        compare(timer.durationMs, 600000)
+        timer.setRemaining(30000)
+        compare(timer.remainingMs, 30000)
+        compare(timer.durationMs, 600000)
+        timer.pause()
+        timer.setRemaining(90000)
+        compare(timer.pausedRemainingMs, 90000)
+        compare(timer.paused, true)
+        timer.setRemaining(0)
+        compare(timer.running || timer.paused, false)
+    }
+
     function test_start_counts_down() {
         const timer = make()
         timer.start(5)

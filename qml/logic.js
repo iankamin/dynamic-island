@@ -287,6 +287,8 @@ function batteryIcon(percent, charging, profile) {
 var REPO_URL = "https://github.com/iankamin/dynamic-island"
 
 var NO_TERMINAL = "No terminal was found."
+// The island's own new version: its count in the glance, and what stands in its way on the Updates page.
+var SELF_UPDATE_COLOR = "#ffd60a"
 var INSTALL_TERMINAL = "Install one, such as Konsole or Alacritty."
 
 // The choices in Settings. installed is Terminals' list; its first is what automatic uses. A chosen
@@ -305,26 +307,60 @@ function terminalText(installed, chosen) {
     return "For updates, and for switching who hosts notifications. Terminals installed as Flatpaks aren't listed, as updates may not work in them."
 }
 
-function islandUpdateText(supported, state, changes, blocked, version) {
+// The island's own update in a few words, for its row on the Updates page.
+function islandUpdateShort(supported, state, changes, blocked, version) {
+    if (!supported)
+        return "can't check"
+    switch (state) {
+    case "": return version
+    case "checking": return "checking…"
+    case "current": return "up to date"
+    case "updating": return "updating…"
+    case "noTerminal": return "didn't start"
+    case "failed": return "couldn't check"
+    case "available": return changes.length === 1 ? "1 new change" : changes.length + " new changes"
+    default: return ""
+    }
+}
+
+// What the new commits say, as a list: the first five, then how many more.
+function islandChangeLines(changes) {
+    const shown = changes.slice(0, 5).map(c => "• " + c)
+    if (changes.length > 5)
+        shown.push("and " + (changes.length - 5) + " more")
+    return shown
+}
+
+// What stands in the way of checking or updating, and what to do about it; "" when nothing does.
+function islandUpdateIssue(supported, state, blocked) {
     if (!supported)
         return "This needs Git and the source folder the island was built in."
+    if (state === "failed")
+        return "Couldn't check or start the update. Try again in a moment."
+    if (state === "noTerminal")
+        return NO_TERMINAL + " " + INSTALL_TERMINAL
+    if (state !== "available" || !blocked)
+        return ""
+    const why = { branch: "To update, switch the source folder to the main branch, then check again.",
+                  changes: "To update, commit or stash the changes in the source folder, then check again.",
+                  diverged: "To update, merge or rebase main in the source folder, then check again." }
+    return why[blocked] || "The source folder can't be updated."
+}
+
+function islandUpdateText(supported, state, changes, blocked, version) {
+    const issue = islandUpdateIssue(supported, state, blocked)
+    if (!supported || state === "failed" || state === "noTerminal")
+        return issue
     switch (state) {
     case "": return "Installed version: " + version
     case "current": return "Up to date (" + version + ")"
-    case "failed": return "Couldn't check or start the update. Try again in a moment."
-    case "noTerminal": return NO_TERMINAL + " " + INSTALL_TERMINAL
     case "updating": return "Updating in a terminal. The island restarts when it's done."
     case "available": break
     default: return ""
     }
-    const shown = changes.slice(0, 5).map(c => "• " + c)
-    if (changes.length > 5)
-        shown.push("and " + (changes.length - 5) + " more")
-    const why = { branch: "To update, switch the source folder to the main branch, then check again.",
-                  changes: "To update, commit or stash the changes in the source folder, then check again.",
-                  diverged: "To update, merge or rebase main in the source folder, then check again." }
-    if (blocked)
-        shown.push(why[blocked] || "The source folder can't be updated.")
+    const shown = islandChangeLines(changes)
+    if (issue)
+        shown.push(issue)
     return [changes.length === 1 ? "1 new change:" : changes.length + " new changes:"].concat(shown).join("\n")
 }
 
@@ -484,8 +520,8 @@ function toList(value) {
 // plugged in, the next task. Otherwise it's the clock: the glances the user chose, plus the pending
 // update count when there is one.
 function idleGlance(o) {
-    // A preview of the glances has no overrides.
-    const show = o.preview ? Object.assign({}, o.show, { activityChange: false, desktopChange: false, events: false, batteryLow: false, deviceLow: false,
+    // A preview of the glances has no overrides, nor what's under an override put away (o.under).
+    const show = o.preview || o.under ? Object.assign({}, o.show, { activityChange: false, desktopChange: false, events: false, batteryLow: false, deviceLow: false,
                                                          volumes: false, batteryCharging: false, batteryPlugged: false, todo: false })
                            : o.show
     // Just after switching Activity, for a moment: the desktops on the left and the Activity on the right.
@@ -510,11 +546,13 @@ function idleGlance(o) {
         return { kind: "none" }
     const time = clockText(o.now)
     const updates = show.updates && o.updates > 0 ? o.updates : 0
-    const aurUpdates = show.updates && o.aurUpdates > 0 ? o.aurUpdates : 0
+    // The island's own new version counts with the AUR's: it too is built from source.
+    const selfUpdate = !!show.updates && !!o.selfUpdate
+    const aurUpdates = (show.updates && o.aurUpdates > 0 ? o.aurUpdates : 0) + (selfUpdate ? 1 : 0)
     // A low battery only puts a "!" in the ring; the battery glances above can take the row instead.
     return { kind: "clock", time: time, showTime: showTime, showWeather: showWeather, showBattery: showBattery,
              lowBattery: showBattery && isBatteryLow(o.battery, o.charging), updates: updates, aurUpdates: aurUpdates,
-             showActivity: showActivity, showDesktops: showDesktops }
+             selfUpdate: selfUpdate, showActivity: showActivity, showDesktops: showDesktops }
 }
 
 // The override the user chose that applies now, in Settings' order after the switches, or null.
@@ -745,8 +783,9 @@ function isOverride(glance) {
 function glanceShown(key, glance, going, glancesShown) {
     if (PILLS.includes(key))
         return (going || []).includes(key) && !(glancesShown && isOverride(glance))
+    // Not on a moment's flash of the Activity or desktop: only with the glances or an override that stays.
     if (key === "notifications")
-        return (going || []).includes(key)
+        return (going || []).includes(key) && !(glancesShown && !!glance && (glance.kind === "activity" || glance.kind === "desktopSwitch"))
     if (!glancesShown || !glance || glance.kind !== "clock")
         return false
     switch (key) {
@@ -1013,6 +1052,27 @@ var TOUR = [
 ]
 
 // What a Pomodoro phase change says: { title, body } for the notification.
+// How long a timer was set for, in words: "25 min", "1 h 30 min", "45 s", "2 min 30 s".
+function timerLength(ms) {
+    const total = Math.round((ms || 0) / 1000)
+    const h = Math.floor(total / 3600)
+    const m = Math.floor(total / 60) % 60
+    const s = total % 60
+    const parts = []
+    if (h)
+        parts.push(h + " h")
+    if (m)
+        parts.push(m + " min")
+    if (s || parts.length === 0)
+        parts.push(s + " s")
+    return parts.join(" ")
+}
+
+// The notification for a timer that ran out: which one, by its name if it has one.
+function timerDoneMessage(name, lengthMs) {
+    return { title: "Timer done", body: (name ? name + " · " : "") + timerLength(lengthMs) }
+}
+
 function pomodoroMessage(ended, next, minutes) {
     if (next === "work")
         return { title: "Back to focus", body: minutes + " minutes of focus" }
@@ -1501,15 +1561,44 @@ function lastSegment(s) {
 // The number at the end of a job's path (".../JobView_3"), which Plasma knows it by.
 function jobId(key) {
     const end = /_(\d+)$/.exec(key)
+    // A document being printed, from CUPS, kept apart from the file jobs' numbers.
+    if (end && String(key).startsWith(PRINT_KEY))
+        return "print-" + end[1]
     return end ? end[1] : ""
 }
 
+// Documents being printed (PrintJobs) among the jobs: their key in JobsModel, and what it shows.
+var PRINT_KEY = "cups /print_"
+function printJobProps(j) {
+    return { title: "Printing", descriptionValue2: j.title || "Document", printer: j.printer || "", printState: j.state || "pending",
+             sheets: j.sheets, pages: j.pages, percent: j.pages > 0 && j.sheets >= 0 ? j.sheets / j.pages * 100 : 0 }
+}
+// Their pause (hold), resume (release) and cancel, as the pill's job rows take them.
+function printControls(jobs) {
+    const out = {}
+    for (const j of jobs || [])
+        out["print-" + j.id] = { canPause: j.state !== "stopped", paused: j.state === "held", canCancel: true }
+    return out
+}
+
 function jobName(job) {
+    // A document's name can have slashes in it.
+    if (job.title === "Printing")
+        return job.descriptionValue2 || "Document"
     const first = job.title === "Extracting Files" ? [job.descriptionValue1, job.descriptionValue2] : [job.descriptionValue2, job.descriptionValue1]
     return lastSegment(first[0]) || lastSegment(first[1]) || job.title || "File"
 }
 
 function jobVerb(job) {
+    if (job.title === "Printing") {
+        const on = job.printer ? " " + (job.printState === "pending" ? "for " : "on ") + job.printer : ""
+        const pages = job.pages > 0 && job.sheets >= 0 ? " · page " + Math.min(job.pages, job.sheets + 1) + " of " + job.pages
+                    : job.sheets > 0 ? " · " + job.sheets + (job.sheets === 1 ? " page" : " pages") + " done" : ""
+        return job.printState === "held" ? "Paused" + on
+             : job.printState === "pending" ? "Waiting" + on
+             : job.printState === "stopped" ? "Stopped" + on
+             : "Printing" + on + pages
+    }
     const folder = lastSegment(job.destUrl)
     return job.title === "Copying" && folder ? "Copying to " + folder : job.title || ""
 }
@@ -1535,8 +1624,8 @@ function jobsSummary(jobs, nowMs) {
     return { shown: shown, count: shown.length, percent: Math.round(percent) }
 }
 
-var JOB_DONE = { "Downloading": "Downloaded", "Copying": "Copied", "Moving": "Moved", "Extracting Files": "Extracted" }
-var JOB_FAIL = { "Downloading": "Download failed", "Copying": "Copy failed", "Moving": "Move failed", "Extracting Files": "Extraction failed" }
+var JOB_DONE = { "Downloading": "Downloaded", "Copying": "Copied", "Moving": "Moved", "Extracting Files": "Extracted", "Printing": "Printed" }
+var JOB_FAIL = { "Downloading": "Download failed", "Copying": "Copy failed", "Moving": "Move failed", "Extracting Files": "Extraction failed", "Printing": "Print failed" }
 
 function jobDoneTitle(job) {
     return JOB_DONE[job.title] || job.title || ""

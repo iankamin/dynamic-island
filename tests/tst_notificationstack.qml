@@ -29,6 +29,7 @@ Item {
             onActionClicked: (id, key) => stage.calls.push("action " + id + " " + key)
             onReplied: (id, text) => stage.calls.push("reply " + id + " " + text)
             onClosed: id => stage.calls.push("close " + id)
+            onSwiped: (id, read) => stage.calls.push("swipe " + id + " " + (read ? "read" : "unread"))
             onConfigured: id => stage.calls.push("configure " + id)
             onExpanded: id => stage.calls.push("expanded " + id)
             onAppRuleToggled: (note, option, on) => stage.calls.push("app " + note.id + " " + option + " " + on)
@@ -310,6 +311,26 @@ Item {
             compare(stage.calls[3], "close 1")
             mouseClick(c, 200, 20, Qt.MiddleButton)
             compare(stage.calls[4], "close 1")
+        }
+
+        // Scrolling or swiping on one puts it away: up as read, down as unread. Once, however much.
+        function test_swipe_puts_one_away() {
+            const s = make({ usualTime: 0 })
+            s.add(note("1"))
+            s.add(note("2"))
+            settle(s)
+            stage.calls = []
+            const one = card(s, "1"), two = card(s, "2")
+            mouseWheel(one, one.width / 2, one.height / 2, 0, 120)
+            compare(stage.calls, ["swipe 1 read"])
+            mouseWheel(one, one.width / 2, one.height / 2, 0, 120)
+            compare(stage.calls, ["swipe 1 read"])
+            // A touchpad's small steps add up to one.
+            mouseWheel(two, two.width / 2, two.height / 2, 0, -40)
+            mouseWheel(two, two.width / 2, two.height / 2, 0, -40)
+            compare(stage.calls, ["swipe 1 read"])
+            mouseWheel(two, two.width / 2, two.height / 2, 0, -40)
+            compare(stage.calls, ["swipe 1 read", "swipe 2 unread"])
         }
 
         function test_every_popup_has_a_gear_with_its_menu() {

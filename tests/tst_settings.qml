@@ -510,6 +510,56 @@ TestCase {
         prefs.behaviour.revealDelay = 300
         // The ultra-compact layout is part of hiding behind windows.
         compare(find("miniWhenHidden").enabled, true)
+        // How near the pointer comes before it goes up, and how far before it comes back.
+        compare(find("miniApproach").enabled, false)
+        compare(find("miniRetreat").enabled, false)
+        prefs.behaviour.miniWhenHidden = true
+        compare(find("miniApproach").enabled, true)
+        const approach = find("miniApproach"), retreat = find("miniRetreat")
+        // The same range for both; the values can differ.
+        compare([approach.from, approach.to, approach.step, approach.value], [0, 300, 5, 20])
+        compare([retreat.from, retreat.to, retreat.step, retreat.value], [0, 300, 5, 60])
+        const near = approach.children[0]
+        mouseClick(near, near.width - 2, near.height / 2)
+        compare(prefs.behaviour.miniApproach, 300)
+        const far = retreat.children[0]
+        mouseClick(far, far.width - 2, far.height / 2)
+        compare(prefs.behaviour.miniRetreat, 300)
+        // Return Proximity is never less than Approach Proximity: dragged below, it stops there,
+        // and it goes up when Approach Proximity passes it.
+        mouseClick(far, 2, far.height / 2)
+        compare(prefs.behaviour.miniRetreat, 300)
+        compare(far.value, 300)
+        mouseClick(near, 2, near.height / 2)
+        compare(prefs.behaviour.miniApproach, 0)
+        compare(prefs.behaviour.miniRetreat, 300)
+        mouseClick(far, 2, far.height / 2)
+        compare(prefs.behaviour.miniRetreat, 0)
+        mouseClick(near, near.width / 2, near.height / 2)
+        verify(prefs.behaviour.miniApproach > 0)
+        compare(prefs.behaviour.miniRetreat, prefs.behaviour.miniApproach)
+        compare(retreat.value, prefs.behaviour.miniApproach)
+        // The link button: on, Return Proximity takes Approach Proximity's value, and either
+        // slider moves both; off, they're apart again.
+        prefs.behaviour.miniApproach = 20
+        prefs.behaviour.miniRetreat = 60
+        const link = find("miniLinked")
+        compare(link.checked, false)
+        mouseClick(link)
+        compare(prefs.behaviour.miniLinked, true)
+        compare(link.checked, true)
+        compare(prefs.behaviour.miniRetreat, 20)
+        mouseClick(near, near.width - 2, near.height / 2)
+        compare([prefs.behaviour.miniApproach, prefs.behaviour.miniRetreat], [300, 300])
+        mouseClick(far, 2, far.height / 2)
+        compare([prefs.behaviour.miniApproach, prefs.behaviour.miniRetreat], [0, 0])
+        mouseClick(link)
+        compare(prefs.behaviour.miniLinked, false)
+        mouseClick(far, far.width - 2, far.height / 2)
+        compare([prefs.behaviour.miniApproach, prefs.behaviour.miniRetreat], [0, 300])
+        prefs.behaviour.miniApproach = 20
+        prefs.behaviour.miniRetreat = 60
+        prefs.behaviour.miniWhenHidden = false
         mouseClick(find("miniWhenHidden"))
         compare(prefs.behaviour.miniWhenHidden, true)
         // What it shows: the time, or an animation.
@@ -542,6 +592,24 @@ TestCase {
         compare(prefs.behaviour.idleScroll, false)
         mouseClick(find("idleScroll"))
         compare(prefs.behaviour.idleScroll, true)
+        // Troubleshooting: off until chosen.
+        win.showPage("General")
+        waitForRendering(win.contentItem)
+        scrollTo(win, find("debugLog"))
+        compare(prefs.behaviour.debugLog, false)
+        mouseClick(find("debugLog"))
+        compare(prefs.behaviour.debugLog, true)
+        mouseClick(find("debugLog"))
+        compare(prefs.behaviour.debugLog, false)
+        win.showPage("Idle island")
+        waitForRendering(win.contentItem)
+        // Scrolling an override away: off until chosen.
+        scrollTo(win, find("hideOverride"))
+        compare(prefs.behaviour.hideOverride, false)
+        mouseClick(find("hideOverride"))
+        compare(prefs.behaviour.hideOverride, true)
+        mouseClick(find("hideOverride"))
+        compare(prefs.behaviour.hideOverride, false)
     }
 
     function test_urgent_app_switch() {

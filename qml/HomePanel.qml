@@ -43,6 +43,8 @@ Item {
         return null
     }
     property var timer: null
+    // TimersModel, for the timer page and the home page's card; null without it.
+    property var timers: null
     property var weather: null
     property var calendar: null
     property string tab: "home"
@@ -95,8 +97,13 @@ Item {
     property var aurPackages: []
     property bool aurHelper: false
     property var btDevices: []
+    // BluetoothWatcher, for the Bluetooth button's paired devices; null without it.
+    property var bluetooth: null
     signal upgradeRequested()
     signal aurUpgradeRequested()
+    // IslandUpdater, for the island's own row on the Updates page, and its button.
+    property var updater: null
+    signal islandUpgradeRequested()
     property var shelf: []
     property bool showJoin: true
     property var links: []
@@ -165,6 +172,9 @@ Item {
     // Notifications are only kept while history is saved.
     readonly property var pageTabs: L.panelTabs(pageLayout, pagesOff, recentPages, history && history.settings.save ? [] : ["notifications"])
     property bool menuOpen: false
+    // Where the pages' menu is while it's open, in the panel's coordinates: it can reach past the
+    // panel's edge, and Island.qml has the clicks there go to it too.
+    readonly property rect floatingRect: menuOpen ? Qt.rect(moreMenu.x, moreMenu.y, moreMenu.width, moreMenu.height) : Qt.rect(0, 0, 0, 0)
     readonly property var tabList: {
         const list = pageTabs.bar.map(L.pageInfo)
         if (list.length > 0 && pageTabs.recent.length > 0)
@@ -178,6 +188,9 @@ Item {
     // The tabs the keyboard steps through, in order (the ⋯ menu isn't one).
     readonly property var tabKeys: tabList.filter(t => !t.divider && t.key !== "more").map(t => t.key)
     readonly property bool wantsKeyboard: tab === "clipboard" || tab === "notes" || tab === "todo"
+                                          // Typing a timer's numbers.
+                                          || (tab === "timer" && timerTab.item !== null && timerTab.item.wantsKeyboard)
+                                          || (tab === "home" && timerCard.item !== null && timerCard.item.wantsKeyboard)
                                           || (tab === "notifications" && notificationsTab.item !== null && Object.values(liveNotes).some(n => n.hasReply))
     // Home is shorter than the other tabs; the island shrinks to it. 0 means use the full height.
     readonly property real fitHeight: tab === "home" ? tabContent.y + homeTab.implicitHeight : 0
@@ -394,6 +407,12 @@ Item {
         value: panel.btDevices
         when: quickSlot.item !== null
     }
+    Binding {
+        target: quickSlot.item
+        property: "bluetooth"
+        value: panel.bluetooth
+        when: quickSlot.item !== null
+    }
 
     Rectangle {
         id: settingsButton
@@ -484,11 +503,12 @@ Item {
             }
 
             Loader {
+                id: timerCard
                 width: 200
-                active: panel.timer !== null
+                active: panel.timers !== null
                 sourceComponent: TimerCard {
                     width: 200
-                    timer: panel.timer
+                    timers: panel.timers
                 }
             }
         }
@@ -646,11 +666,12 @@ Item {
             }
         }
         Loader {
+            id: timerTab
             objectName: "timerTab"
             anchors.fill: parent
-            active: panel.tab === "timer" && panel.timer !== null
+            active: panel.tab === "timer" && panel.timers !== null
             sourceComponent: TimerTab {
-                timer: panel.timer
+                timers: panel.timers
             }
         }
         Loader {
@@ -665,6 +686,8 @@ Item {
                 aurHelper: panel.aurHelper
                 onUpgradeRequested: panel.upgradeRequested()
                 onAurUpgradeRequested: panel.aurUpgradeRequested()
+                updater: panel.updater
+                onIslandUpgradeRequested: panel.islandUpgradeRequested()
                 onLinkRequested: url => panel.linkRequested(url)
             }
         }

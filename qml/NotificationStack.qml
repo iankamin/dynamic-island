@@ -49,6 +49,8 @@ Item {
     signal actionClicked(string id, string key)
     signal replied(string id, string text)
     signal closed(string id)
+    // Scrolled or swiped away: read up, unread down.
+    signal swiped(string id, bool read)
     signal configured(string id)
     // Clicked open to its whole text.
     signal expanded(string id)
@@ -272,6 +274,7 @@ Item {
             onActionClicked: key => stack.actionClicked(noteId, key)
             onReplied: text => stack.replied(noteId, text)
             onCloseRequested: stack.closed(noteId)
+            onSwipedAway: read => stack.swiped(noteId, read)
             onConfigureRequested: stack.configured(noteId)
             onExpandedByClick: stack.expanded(noteId)
             onLinkRequested: url => stack.linkRequested(url)

@@ -1,9 +1,11 @@
 import QtQuick
 import QtQuick.Controls as QQC
+import org.kde.kirigami as Kirigami
 import "logic.js" as L
 
 // The packages waiting for an update (UpdatesWatcher): official ones and Flatpaks on the left, AUR
-// ones on the right. Each side's button updates only that side, in a terminal.
+// ones on the right. Each side's button updates only that side, in a terminal. Above the AUR, one
+// row for the island itself (IslandUpdater).
 Item {
     id: tab
 
@@ -14,8 +16,11 @@ Item {
     property int aurCount: -1
     // Whether paru or yay is there to check and update AUR packages.
     property bool aurHelper: false
+    // IslandUpdater, or null.
+    property var updater: null
     signal upgradeRequested()
     signal aurUpgradeRequested()
+    signal islandUpgradeRequested()
     signal linkRequested(string url)
 
     // "checking", "skips", "ok" or "failed" for each row's checksums, by its file and version. Only
@@ -44,6 +49,7 @@ Item {
     Side {
         name: "updates"
         title: "Official"
+        height: parent.height
         packages: tab.packages
         status: L.updatesText(tab.count)
         button: "Update now"
@@ -54,9 +60,108 @@ Item {
         skipsTip: "Arch doesn't check the checksum of something it's built from.\nBy default, pacman still checks the finished package's signature."
         onClicked: tab.upgradeRequested()
     }
+    // Its row, what's new, and what stands in the way in a yellow box, as in Settings.
+    Column {
+        id: islandRow
+        objectName: "islandUpdates"
+        readonly property var u: tab.updater
+        readonly property bool ready: u !== null && u.state === "available" && u.blocked === ""
+        readonly property string issue: u ? L.islandUpdateIssue(u.supported, u.state, u.blocked) : ""
+        visible: u !== null
+        anchors.right: parent.right
+        width: (parent.width - 24) / 2
+        spacing: 6
+      Item {
+        width: parent.width
+        height: 34
+        Text {
+            id: islandTitle
+            anchors.verticalCenter: parent.verticalCenter
+            text: "Dynamic Island"
+            color: palette.windowText
+            font.pixelSize: 15
+            font.weight: Font.DemiBold
+        }
+        Text {
+            objectName: "islandUpdatesStatus"
+            anchors.left: islandTitle.right
+            anchors.leftMargin: 10
+            anchors.right: islandButton.visible ? islandButton.left : parent.right
+            anchors.rightMargin: 10
+            anchors.baseline: islandTitle.baseline
+            text: islandRow.u ? L.islandUpdateShort(islandRow.u.supported, islandRow.u.state, islandRow.u.changes, islandRow.u.blocked, islandRow.u.version) : ""
+            color: palette.placeholderText
+            font.pixelSize: 12
+            elide: Text.ElideRight
+        }
+        Pill {
+            id: islandButton
+            objectName: "islandUpgrade"
+            visible: islandRow.ready
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            height: 32
+            primary: true
+            iconName: "system-software-update"
+            text: "Update"
+            toolTip: "Opens a terminal that gets the new version, builds and installs it, then restarts the island"
+            onClicked: tab.islandUpgradeRequested()
+        }
+      }
+        Text {
+            objectName: "islandChanges"
+            readonly property var lines: islandRow.u && islandRow.u.state === "available" ? L.islandChangeLines(islandRow.u.changes) : []
+            visible: lines.length > 0
+            width: parent.width
+            text: lines.join("\n")
+            textFormat: Text.PlainText
+            color: palette.windowText
+            font.pixelSize: 12
+            lineHeight: 1.15
+            wrapMode: Text.Wrap
+            maximumLineCount: 8
+            elide: Text.ElideRight
+        }
+        Rectangle {
+            objectName: "islandUpdateIssue"
+            visible: islandRow.issue !== ""
+            width: parent.width
+            height: issueText.implicitHeight + 16
+            radius: 8
+            color: Qt.alpha(L.SELF_UPDATE_COLOR, 0.14)
+            border.color: Qt.alpha(L.SELF_UPDATE_COLOR, 0.55)
+            Kirigami.Icon {
+                id: issueIcon
+                x: 10
+                y: 8
+                width: 16
+                height: 16
+                source: "dialog-warning-symbolic"
+                color: L.SELF_UPDATE_COLOR
+                isMask: true
+            }
+            Text {
+                id: issueText
+                objectName: "islandUpdateIssueText"
+                anchors.left: issueIcon.right
+                anchors.leftMargin: 8
+                anchors.right: parent.right
+                anchors.rightMargin: 10
+                y: 8
+                text: islandRow.issue
+                textFormat: Text.PlainText
+                color: palette.windowText
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+        }
+    }
     Side {
         name: "aur"
         anchors.right: parent.right
+        anchors.top: islandRow.visible ? islandRow.bottom : parent.top
+        anchors.topMargin: islandRow.visible ? 12 : 0
+        anchors.bottom: parent.bottom
         title: "AUR"
         packages: tab.aurPackages
         status: tab.aurHelper ? L.updatesText(tab.aurCount) : "needs paru or yay"
@@ -82,7 +187,6 @@ Item {
         property var packages: []
         signal clicked()
         width: (parent.width - 24) / 2
-        height: parent.height
 
         Item {
             id: head
