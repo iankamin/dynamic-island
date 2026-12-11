@@ -145,7 +145,8 @@ Item {
     property var pills: ({ music: true, timer: true, jobs: true })
     property int peekDelay: 400
     // A small pill isn't in the way, so paused music keeps its own for as long as it keeps its player.
-    readonly property var goingOn: activityPills ? L.activities(player !== null && pills.music !== false, timerActive && pills.timer !== false, jobs.count > 0 && pills.jobs !== false)
+    readonly property var goingOn: activityPills ? L.activities(player !== null && pills.music !== false, timerActive && pills.timer !== false,
+                                                                jobs.count > 0 && (pills.jobs !== false || glances.jobsOverride === true))
                                                  : L.activities(playing, timerActive, jobs.count > 0)
     onGoingOnChanged: if (!goingOn.includes(peeking)) peeking = ""
     // The pill the pointer's on, and the one whose peek is open until the pointer leaves the island.
@@ -176,6 +177,14 @@ Item {
             island.peekReach = Math.ceil(Math.max(Math.abs(from), Math.abs(from + island.pointedItem.width))) + 12
             island.peeking = island.pointedAt
         }
+    }
+    // The jobs override's wider view, their list: as a pill's peek, reaching as far as the override.
+    function openJobsList() {
+        if (!goingOn.includes("jobs"))
+            return
+        const from = glanceRow.mapToItem(island, 0, 0).x - (width / 2 - shift)
+        peekReach = Math.ceil(Math.max(Math.abs(from), Math.abs(from + glanceRow.width))) + 12
+        peeking = "jobs"
     }
     // Settings' preview of the glances: every one that's on, on the idle island, whatever is going on.
     property bool previewGlances: false
@@ -319,7 +328,7 @@ Item {
     // island grows out when the wait is over.
     readonly property bool edgeGlow: hiddenBy !== "" && (away || offTop) && pointerAtEdge
     // A window is behind it, and it's keeping out of the way.
-    readonly property bool hiddenByWindow: dodging && !revealed && !lingering && !showingSwitch
+    readonly property bool hiddenByWindow: dodging && !revealed && !lingering && !showingSwitch && !jobFlash
     // The ultra-compact layout: just the time, and the mic and camera dots while they're in use, as
     // small as that allows, in place of folding away behind a window. It takes no clicks (inputRect),
     // so they go to the window behind it. Never over a full-screen app. Like the idle island, it goes
@@ -886,6 +895,34 @@ Item {
     // The same moment after a switch to another virtual desktop, when that's on (glances.desktopChange):
     // the idle island itself, out from behind a window too, when the pager is one of its glances,
     // or else the desktops alone in its middle (L.idleGlance).
+    // A new download, copy or print job, as an override: hidden behind a window, the island comes
+    // out with it for a moment (jobFlashTime, longer with the pointer on it), then goes back.
+    property int jobFlashTime: 4000
+    property bool jobFlash: false
+    property var jobsSeen: []
+    readonly property var jobIds: (jobs && jobs.shown ? jobs.shown : []).map(j => String(j.id))
+    onJobIdsChanged: {
+        const fresh = jobIds.some(id => !jobsSeen.includes(id))
+        jobsSeen = jobIds
+        if (fresh && glancesShown && glances.jobsOverride === true && dodging && !revealed) {
+            jobFlash = true
+            jobFlashTimer.restart()
+        }
+    }
+    Timer {
+        id: jobFlashTimer
+        interval: island.jobFlashTime
+        onTriggered: {
+            // Not from under the pointer: a moment after it leaves.
+            if (island.hovered) {
+                interval = 600
+                restart()
+                return
+            }
+            interval = Qt.binding(() => island.jobFlashTime)
+            island.jobFlash = false
+        }
+    }
     property bool desktopFlash: false
     readonly property string currentDesktop: (pagerDesktops.find(d => d.current) || {}).id || ""
     property string lastDesktopId: ""
@@ -964,7 +1001,7 @@ Item {
             activityChanged: activityFlash, desktopChanged: desktopFlash,
             temperature: weather ? weather.temperature : NaN, updates: updates, aurUpdates: aurUpdates, selfUpdate: selfUpdate, devices: btDevices,
             todo: todos && todos.nextOpen && todos.nextOpen.id ? todos.nextOpen : null,
-            activity: kdeActivity, desktops: pagerDesktops, volumes: volumeOutputs
+            activity: kdeActivity, desktops: pagerDesktops, volumes: volumeOutputs, jobs: jobs
         }
     }
     readonly property var glance: L.idleGlance(glanceInput)
@@ -1193,7 +1230,8 @@ Item {
     readonly property var placedGlances: L.placedGlances(glanceLayout, glancesShown)
     // What's there whatever the glance: the pills while theirs is going on, and new notifications
     // with the glances.
-    readonly property var liveGlances: (activityPills ? goingOn : []).concat(glancesShown && newNotifications > 0 && glances.notifications !== false ? ["notifications"] : [])
+    readonly property bool jobsOverride: glancesShown && glances.jobsOverride === true
+    readonly property var liveGlances: (activityPills ? goingOn.filter(k => k !== "jobs" || !jobsOverride) : []).concat(glancesShown && newNotifications > 0 && glances.notifications !== false ? ["notifications"] : [])
     // What shows in each section, in order: those, and the rest on the clock glance.
     // Each one that's on, for a preview.
     readonly property var enabledGlances: L.GLANCES.map(g => g.key).filter(k => L.PILLS.includes(k) ? activityPills && pills[k] !== false
@@ -1223,6 +1261,7 @@ Item {
     // An override glance's usual width, ends included.
     readonly property real idleBase: !showsOverride ? idleWidth
                     : shownGlance.kind === "event" ? Math.max(idleWidth, px(shownGlance.link ? 290 : 230))
+                    : shownGlance.kind === "jobs" ? Math.max(idleWidth, px(250))
                     : shownGlance.kind === "deviceLow" ? Math.max(idleWidth, px(230))
                     : shownGlance.kind === "batteryLow" ? Math.max(idleWidth, px(150))
                     : shownGlance.kind === "batteryCharging" ? Math.max(idleWidth, px(230))
@@ -1671,21 +1710,29 @@ Item {
                 wheel.accepted = false
                 return
             }
-            // Up and down: volume, or minutes on the timer's turn. Sideways: switch turns.
+            // Up and down: the volume (on music, or the idle island when that's on), minutes on the
+            // timer's turn, the jobs' list or an override put away. Sideways: switch turns.
             if (Math.abs(wheel.angleDelta.y) > Math.abs(wheel.angleDelta.x)) {
                 const v = L.wheelSteps(island.verticalAccum, L.scrollAmount(wheel.angleDelta.y, wheel.inverted))
                 island.verticalAccum = v.accum
                 if (v.steps === 0)
                     return
+                // Scrolling down on the jobs override opens their list, with pause and cancel.
+                if (v.steps < 0 && island.mode === "idle" && !island.shownMini && island.changePhase === ""
+                        && island.showsOverride && island.shownGlance.kind === "jobs" && !island.overrideAway) {
+                    island.openJobsList()
                 // An override, when scrolling puts it away: up puts it away, down brings it back.
-                if (island.hideOverrideScroll && island.mode === "idle" && !island.shownMini && island.overriding(island.glance)) {
+                } else if (island.hideOverrideScroll && island.mode === "idle" && !island.shownMini && island.overriding(island.glance)) {
                     island.scrollOverride(v.steps > 0)
                 } else if (island.activity === "timer" && island.timerActive && (island.mode === "compact" || island.mode === "peek")) {
                     const t = island.timer
                     const add = L.timerStepMinutes(t.paused ? t.pausedRemainingMs : t.remainingMs, v.steps)
                     if (add !== 0)
                         t.addMinutes(add)
-                } else if (island.mode !== "idle" || island.idleScroll) {
+                // The volume: on music's own view, and on the idle island (its overrides included) when
+                // that's on. Nowhere else, such as the jobs' list.
+                } else if (((island.mode === "compact" || island.mode === "peek") && island.activity === "music")
+                           || (island.mode === "idle" && island.idleScroll)) {
                     island.volumeStep(v.steps)
                 }
                 return
@@ -1896,6 +1943,28 @@ Item {
                         delegate: GlanceSlot {}
                     }
                 }
+            }
+        }
+
+        // The jobs override's progress, along the bottom edge, when there's a percentage.
+        Rectangle {
+            objectName: "jobsOverrideLine"
+            visible: island.showsOverride && island.shownGlance.kind === "jobs" && island.shownGlance.percent >= 0
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.leftMargin: 12
+            anchors.rightMargin: 12
+            anchors.bottomMargin: 1
+            height: 2
+            radius: 1
+            color: palette.button
+            Rectangle {
+                width: parent.width * Math.max(0, island.shownGlance.percent || 0) / 100
+                height: parent.height
+                radius: 1
+                color: palette.accent
+                Behavior on width { NumberAnimation { duration: 400; easing.type: Easing.OutCubic } }
             }
         }
 
@@ -2238,7 +2307,7 @@ Item {
                         }
                         PillText {
                             objectName: "jobsPillText"
-                            text: (island.jobs.count > 1 ? island.jobs.count + " · " : "") + island.jobs.percent + "%"
+                            text: L.jobsProgress(island.jobs)
                             color: palette.windowText
                             font.weight: Font.DemiBold
                             font.features: { "tnum": 1 }
@@ -2399,7 +2468,7 @@ Item {
             }
             PillText {
                 objectName: "jobChipText"
-                text: (island.jobs.count > 1 ? island.jobs.count + " · " : "") + island.jobs.percent + "%"
+                text: L.jobsProgress(island.jobs)
                 color: island.jobInk
                 font.weight: Font.DemiBold
                 font.features: { "tnum": 1 }
@@ -2986,13 +3055,13 @@ Item {
             visible: island.mode === "compact"
             anchors.right: parent.right
             anchors.rightMargin: 12 + island.indicatorWidth
-            text: island.jobs.percent + "%"
+            text: island.jobs.percent >= 0 ? island.jobs.percent + "%" : island.jobs.count === 1 ? L.jobProgress(island.jobs.shown[0]) : ""
             color: palette.placeholderText
             font.features: { "tnum": 1 }
         }
-        // Combined progress along the bottom edge.
+        // Combined progress along the bottom edge, when any has a percentage.
         Rectangle {
-            visible: island.mode === "compact"
+            visible: island.mode === "compact" && island.jobs.percent >= 0
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
@@ -3061,6 +3130,7 @@ Item {
                             height: 3
                             radius: 1.5
                             color: palette.button
+                            visible: !row.modelData.indeterminate
                             Rectangle {
                                 width: parent.width * (row.modelData.percent || 0) / 100
                                 height: parent.height
@@ -3074,7 +3144,7 @@ Item {
                         anchors.right: rowControls.left
                         anchors.rightMargin: rowControls.width > 0 ? 8 : 0
                         y: 4
-                        text: (row.modelData.percent || 0) + "%"
+                        text: L.jobProgress(row.modelData)
                         color: palette.placeholderText
                         font.pixelSize: 12
                         font.features: { "tnum": 1 }

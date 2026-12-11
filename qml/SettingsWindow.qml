@@ -570,6 +570,7 @@ QQC.ApplicationWindow {
                             { key: "events", label: "Events starting in 30 minutes or less" },
                             { key: "batteryLow", label: "Battery at 15% or less, on battery" },
                             { key: "deviceLow", label: "A Bluetooth device's battery at 15% or less" },
+                            { key: "jobsOverride", label: "Downloads, copies and printing (in place of their pill)" },
                             { key: "volumes", label: "Volume of each output, when more than one plays" },
                             { key: "batteryCharging", label: "Battery charging" },
                             { key: "batteryPlugged", label: "Battery plugged in" },

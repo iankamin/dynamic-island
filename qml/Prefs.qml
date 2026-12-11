@@ -17,7 +17,7 @@ QtObject {
         panel: { time: true, date: true, pages: "", pagesOff: ["updates"] },
         show: { levels: true, notifications: true, privacy: true, devices: true, meetings: true, power: true, jobs: true },
         idle: { mode: "glances", centered: "island", events: true, battery: true, time: true, weather: true, updates: false, todo: true, activity: true, desktops: true, volumes: true,
-                layout: "", musicPill: true, timerPill: true, jobsPill: true, notifications: true, activityChange: true, desktopChange: false, batteryLow: false, deviceLow: true, batteryCharging: false, batteryPlugged: false,
+                layout: "", musicPill: true, timerPill: true, jobsPill: true, notifications: true, activityChange: true, desktopChange: false, batteryLow: false, deviceLow: true, jobsOverride: true, batteryCharging: false, batteryPlugged: false,
                 animateOnHoverOnly: true, lineHeight: 0 },
         history: { save: true, days: 7, system: true, apps: true, others: true, off: [] },
         fullScreen: { levels: true, jobs: true, privacy: true, devices: true, power: true, allNotifications: false, urgent: [] }
@@ -165,6 +165,8 @@ QtObject {
         property bool volumes: prefs.defaults.idle.volumes
         property bool batteryCharging: prefs.defaults.idle.batteryCharging
         property bool batteryPlugged: prefs.defaults.idle.batteryPlugged
+        // Downloads, copies and printing as an override, in place of their pill.
+        property bool jobsOverride: prefs.defaults.idle.jobsOverride
         property bool todo: prefs.defaults.idle.todo
         property bool animateOnHoverOnly: prefs.defaults.idle.animateOnHoverOnly
         // The closed pill's line height in px; 0 matches the system font's.

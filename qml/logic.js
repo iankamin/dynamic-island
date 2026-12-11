@@ -569,6 +569,15 @@ function overrideGlance(show, o) {
     const low = lowDevice(o.devices)
     if (show.deviceLow && low)
         return { kind: "deviceLow", title: low.name, detail: low.battery + "%", icon: low.icon || "bluetooth" }
+    // Downloads, copies, extractions and documents being printed: the one going on, or how many.
+    const jobs = o.jobs
+    if (show.jobsOverride && jobs && jobs.count > 0) {
+        const one = jobs.count === 1 ? jobs.shown[0] : null
+        return { kind: "jobs", title: one ? jobName(one) : jobs.count + " jobs",
+                 detail: one ? (one.title === "Printing" && one.indeterminate && one.printState !== "processing" ? jobVerb(one).split(" ")[0] : jobProgress(one))
+                             : jobs.percent >= 0 ? jobs.percent + "%" : "",
+                 icon: one && one.title === "Printing" ? "printer-symbolic" : "download-symbolic", percent: jobs.percent }
+    }
     // One output's volume is nothing special; several at once are easy to lose track of.
     if (show.volumes && o.volumes && o.volumes.length > 1)
         return { kind: "volumes", count: o.volumes.length }
@@ -1570,8 +1579,10 @@ function jobId(key) {
 // Documents being printed (PrintJobs) among the jobs: their key in JobsModel, and what it shows.
 var PRINT_KEY = "cups /print_"
 function printJobProps(j) {
+    const known = j.pages > 0 && j.sheets >= 0
+    // Without a total from CUPS or the printer there's no percentage, only the page it's on.
     return { title: "Printing", descriptionValue2: j.title || "Document", printer: j.printer || "", printState: j.state || "pending",
-             sheets: j.sheets, pages: j.pages, percent: j.pages > 0 && j.sheets >= 0 ? j.sheets / j.pages * 100 : 0 }
+             sheets: j.sheets, pages: j.pages, percent: known ? j.sheets / j.pages * 100 : undefined, indeterminate: !known }
 }
 // Their pause (hold), resume (release) and cancel, as the pill's job rows take them.
 function printControls(jobs) {
@@ -1592,8 +1603,8 @@ function jobName(job) {
 function jobVerb(job) {
     if (job.title === "Printing") {
         const on = job.printer ? " " + (job.printState === "pending" ? "for " : "on ") + job.printer : ""
-        const pages = job.pages > 0 && job.sheets >= 0 ? " · page " + Math.min(job.pages, job.sheets + 1) + " of " + job.pages
-                    : job.sheets > 0 ? " · " + job.sheets + (job.sheets === 1 ? " page" : " pages") + " done" : ""
+        // The page on its own is its progress (jobProgress); with the total, it goes here.
+        const pages = job.pages > 0 && job.sheets >= 0 ? " · page " + Math.min(job.pages, job.sheets + 1) + " of " + job.pages : ""
         return job.printState === "held" ? "Paused" + on
              : job.printState === "pending" ? "Waiting" + on
              : job.printState === "stopped" ? "Stopped" + on
@@ -1618,10 +1629,26 @@ function jobsSummary(jobs, nowMs) {
     const shown = Object.values(jobs).filter(j => nowMs - j.startMs >= 2000).sort((a, b) => a.startMs - b.startMs)
     if (!shown.length)
         return { shown: [], count: 0, percent: 0 }
-    const bytes = shown.every(j => j.totalBytes > 0)
-    const percent = bytes ? shown.reduce((a, j) => a + (j.processedBytes || 0), 0) / shown.reduce((a, j) => a + j.totalBytes, 0) * 100
-                          : shown.reduce((a, j) => a + (j.percent || 0), 0) / shown.length
+    // Those with no percentage (a document whose page count isn't known) are left out of it; -1 when none has one.
+    const known = shown.filter(j => !j.indeterminate)
+    if (!known.length)
+        return { shown: shown, count: shown.length, percent: -1 }
+    const bytes = known.every(j => j.totalBytes > 0)
+    const percent = bytes ? known.reduce((a, j) => a + (j.processedBytes || 0), 0) / known.reduce((a, j) => a + j.totalBytes, 0) * 100
+                          : known.reduce((a, j) => a + (j.percent || 0), 0) / known.length
     return { shown: shown, count: shown.length, percent: Math.round(percent) }
+}
+// How far one job has got: its percentage, or the page a document with no page count is on
+// (nothing while it waits or is paused).
+function jobProgress(job) {
+    if (!job.indeterminate)
+        return Math.round(job.percent || 0) + "%"
+    return job.printState === "processing" ? "Page " + (Math.max(0, job.sheets) + 1) : ""
+}
+// The same for all of them together, as the pills show it: how many, then how far.
+function jobsProgress(summary) {
+    const how = summary.percent >= 0 ? summary.percent + "%" : summary.count === 1 ? jobProgress(summary.shown[0]) : ""
+    return [summary.count > 1 ? String(summary.count) : "", how].filter(s => s !== "").join(" · ")
 }
 
 var JOB_DONE = { "Downloading": "Downloaded", "Copying": "Copied", "Moving": "Moved", "Extracting Files": "Extracted", "Printing": "Printed" }

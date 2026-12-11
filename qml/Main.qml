@@ -818,7 +818,8 @@ Window {
         idleMode: prefs.idle.mode
         glances: ({ events: prefs.idle.events, battery: prefs.idle.battery, time: prefs.idle.time, weather: prefs.idle.weather, updates: prefs.idle.updates, todo: prefs.idle.todo, meetings: prefs.show.meetings,
                     activity: prefs.idle.activity, desktops: prefs.idle.desktops, volumes: prefs.idle.volumes, activityChange: prefs.idle.activityChange, desktopChange: prefs.idle.desktopChange, notifications: prefs.idle.notifications,
-                    batteryLow: prefs.idle.batteryLow, deviceLow: prefs.idle.deviceLow, batteryCharging: prefs.idle.batteryCharging, batteryPlugged: prefs.idle.batteryPlugged })
+                    batteryLow: prefs.idle.batteryLow, deviceLow: prefs.idle.deviceLow, batteryCharging: prefs.idle.batteryCharging, batteryPlugged: prefs.idle.batteryPlugged,
+                    jobsOverride: prefs.idle.jobsOverride })
         pills: ({ music: prefs.idle.musicPill, timer: prefs.idle.timerPill, jobs: prefs.idle.jobsPill })
         glanceLayout: L.glanceLayout(prefs.idle.layout)
         previewGlances: settingsWindow.visible && settingsWindow.glancePreview

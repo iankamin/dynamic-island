@@ -126,6 +126,39 @@ Item {
             return { shown: shown, count: n, percent: 57 }
         }
 
+        // Jobs as an override, in place of their pill: the one going on, its progress along the
+        // bottom, and their list with pause and cancel on pointing at it.
+        function test_jobs_as_an_override() {
+            const { island } = make(null)
+            island.activityPills = true
+            island.glances = ({ time: true, jobsOverride: true })
+            island.jobs = { shown: [{ id: "3", startMs: 0, title: "Downloading", descriptionValue2: "/tmp/big.iso", percent: 40 }], count: 1, percent: 40 }
+            island.refreshGlance()
+            compare(island.glance.kind, "jobs")
+            settle(island)
+            compare(island.mode, "idle")
+            compare(findChild(island, "glanceTitle").text, "big.iso")
+            compare(findChild(island, "glanceDetail").text, "40%")
+            compare(findChild(island, "jobsOverrideLine").visible, true)
+            // No pill for them.
+            compare(island.shownGlances.right.includes("jobs") || island.shownGlances.left.includes("jobs") || island.shownGlances.center.includes("jobs"), false)
+            // Pointing at it doesn't open their list; scrolling down on it does.
+            const title = findChild(island, "glanceTitle")
+            mouseMove(title, title.width / 2, title.height / 2)
+            wait(island.peekDelay + 300)
+            compare(island.mode, "idle")
+            mouseWheel(title, title.width / 2, title.height / 2, 0, -120)
+            tryCompare(island, "mode", "peek", 1500)
+            compare(island.activity, "jobs")
+            tryCompare(findChild(island, "jobsList"), "visible", true)
+            mouseMove(stage, 2, stage.height - 2)
+            tryCompare(island, "mode", "idle", 1500)
+            // Done: the glances again.
+            island.jobs = { shown: [], count: 0, percent: 0 }
+            island.refreshGlance()
+            compare(island.glance.kind, "clock")
+        }
+
         // A document being printed is a job too: a printer on its tile, and its pause and cancel.
         function test_print_job_in_the_jobs() {
             const { island } = make(null)
@@ -1707,6 +1740,52 @@ Item {
             mouseWheel(island, 10, 10, 0, 120)
             compare(volumeSpy.count, 1)
         }
+        // Volume only on music's own view and, when that's on, the idle island: not the jobs' list.
+        function test_scroll_on_the_jobs_list_leaves_the_volume() {
+            const { island } = make(null)
+            island.activityPills = true
+            island.glances = ({ time: true, jobsOverride: true })
+            island.jobs = { shown: [{ id: "3", startMs: 0, title: "Downloading", descriptionValue2: "/tmp/big.iso", percent: 40 }], count: 1, percent: 40 }
+            island.refreshGlance()
+            settle(island)
+            volumeSpy.target = island
+            volumeSpy.clear()
+            const title = findChild(island, "glanceTitle")
+            mouseMove(title, title.width / 2, title.height / 2)
+            mouseWheel(title, title.width / 2, title.height / 2, 0, -120)
+            tryCompare(island, "mode", "peek", 1500)
+            compare(island.activity, "jobs")
+            mouseWheel(island, island.width / 2, island.height / 2, 0, 120)
+            mouseWheel(island, island.width / 2, island.height / 2, 0, -120)
+            compare(volumeSpy.count, 0)
+        }
+
+        // A new job behind a window: the island comes out with it for a moment, then goes back.
+        function test_a_new_job_comes_out_for_a_moment() {
+            const { island } = make(null)
+            island.glances = ({ time: true, jobsOverride: true })
+            island.jobFlashTime = 800
+            island.dodge = true
+            island.windowsBehind = bigWindow
+            island.miniWhenHidden = true
+            tryCompare(island, "shownMini", true, 2000)
+            compare(island.mini, true)
+            island.jobs = { shown: [{ id: "3", startMs: 0, title: "Downloading", descriptionValue2: "/tmp/big.iso", percent: 40 }], count: 1, percent: 40 }
+            island.refreshGlance()
+            compare(island.jobFlash, true)
+            compare(island.mini, false)
+            tryVerify(() => island.shownGlance.kind === "jobs" && !island.shownMini, 3000)
+            // Then back, the job still going on.
+            tryCompare(island, "jobFlash", false, 3000)
+            compare(island.mini, true)
+            tryCompare(island, "shownMini", true, 3000)
+            // The same job's progress brings it no further; another job does.
+            island.jobs = { shown: [{ id: "3", startMs: 0, title: "Downloading", descriptionValue2: "/tmp/big.iso", percent: 60 }], count: 1, percent: 60 }
+            compare(island.jobFlash, false)
+            island.jobs = { shown: [{ id: "3", startMs: 0, title: "Downloading", percent: 60 }, { id: "4", startMs: 0, title: "Copying", percent: 5 }], count: 2, percent: 30 }
+            compare(island.jobFlash, true)
+        }
+
         function test_scroll_over_timer_changes_minutes() {
             const { island, timer } = make(null, true)
             volumeSpy.target = island
